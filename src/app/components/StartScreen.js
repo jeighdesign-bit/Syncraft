@@ -995,6 +995,10 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
                 <span className="site-footer-logo-version">V3.0</span>
               </div>
               <p>AI-powered production tools for clean SVG tracing, background removal, upscaling, and print-ready artwork delivery.</p>
+              <address id="business-address" style={{ fontStyle: "normal" }}>
+                <strong>Syncraft Application Hosting Services</strong><br />
+                Registered business address: Monteclaro Comp., Barangay Guihing, Hagonoy, Davao del Sur 8006, Philippines
+              </address>
               <div className="site-footer-details">
                 <div>
                   <h3 className="site-footer-social-title">Social Profiles</h3>
