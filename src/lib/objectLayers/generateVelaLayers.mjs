@@ -25,7 +25,7 @@ export async function prepareLayerReference(input) {
 
 export async function generateVelaLayers({ store, projectId, job, token, apiKey, originalLayout, reuseAttempt, repairAttempt,
   send = requestVelaImage, removeBackground }) {
-  const source = store.source(projectId, job.id);
+  const source = await store.source(projectId, job.id);
   const remove = removeBackground ?? removeFrameBackground;
   const backgroundOptions = attempt => ({
     removeBackground: remove,
@@ -33,13 +33,13 @@ export async function generateVelaLayers({ store, projectId, job, token, apiKey,
     saveCutout: (cutout, valid) => store.saveBackgroundCutout(projectId, job.id, token, attempt, cutout, valid),
   });
   if (reuseAttempt) {
-    const request = store.generationLog(projectId, job.id).find(entry => entry.attempt === reuseAttempt)?.request;
+    const request = (await store.generationLog(projectId, job.id)).find(entry => entry.attempt === reuseAttempt)?.request;
     const packedLayout = request?.sheetFormat === packedBackgroundRemovedSheetFormat;
     if (!packedLayout && canRestoreSavedComposition(job.message)) {
       const restored = await restoreSavedComposition(store, projectId, job, source);
       if (restored) return store.finishObjectFrame(projectId, job.id, token, restored);
     }
-    const sheet = store.generatedSheet(projectId, job.id, reuseAttempt);
+    const sheet = await store.generatedSheet(projectId, job.id, reuseAttempt);
     const readers = { [backgroundRemovedSheetFormat]: readBackgroundRemovedComposition,
       [packedBackgroundRemovedSheetFormat]: readBackgroundRemovedComposition,
       [registeredWhiteSheetFormat]: readRegisteredWhiteComposition, [whiteSheetFormat]: readWhiteComposition };
@@ -56,7 +56,7 @@ export async function generateVelaLayers({ store, projectId, job, token, apiKey,
   }
   async function edit(options) {
     const inputs = await Promise.all(options.inputs.map(prepareLayerReference));
-    store.beginGeneration(projectId, job.id, token, {
+    await store.beginGeneration(projectId, job.id, token, {
       provider: 'openai', endpoint: 'POST /v1/images/edits', model: options.model,
       prompt: options.prompt, settings: options.settings, layout: repairAttempt ? 'repair' : originalLayout ? 'original' : 'objects',
       ...(repairAttempt && { repairOf: repairAttempt }),
@@ -68,7 +68,7 @@ export async function generateVelaLayers({ store, projectId, job, token, apiKey,
     let result;
     try { result = await send({ ...options, inputs }); }
     catch (error) {
-      store.finishGeneration(job.id, token, {
+      await store.finishGeneration(job.id, token, {
         status: error.httpStatus ? 'provider_error' : 'no_provider_response',
         requestId: error.requestId ?? null, httpStatus: error.httpStatus ?? null, message: error.message,
         transportCode: error.cause?.cause?.code ?? error.cause?.code ?? null,
@@ -76,14 +76,14 @@ export async function generateVelaLayers({ store, projectId, job, token, apiKey,
       throw error;
     }
     // Preserve the raw provider output even when registration fails later.
-    store.finishGeneration(job.id, token, { status: 'image_received', requestId: result.requestId,
+    await store.finishGeneration(job.id, token, { status: 'image_received', requestId: result.requestId,
       httpStatus: result.httpStatus, usage: result.usage }, result.buffer);
     return result;
   }
   if (repairAttempt) {
     let draft;
-    const sheet = store.generatedSheet(projectId, job.id, repairAttempt);
-    const cutout = store.backgroundCutout(projectId, job.id, repairAttempt);
+    const sheet = await store.generatedSheet(projectId, job.id, repairAttempt);
+    const cutout = await store.backgroundCutout(projectId, job.id, repairAttempt);
     if (!cutout) throw new Error('The saved cutouts are unavailable. Regenerate the layers.');
     try {
       const parts = await readBackgroundRemovedComposition(source, sheet, {
@@ -95,8 +95,8 @@ export async function generateVelaLayers({ store, projectId, job, token, apiKey,
     } catch (error) {
       if (error.status !== 422 || !draft) throw error;
     }
-    const previousRepair = store.generationLog(projectId, job.id).find(entry => entry.request.repairOf === repairAttempt);
-    const savedSheet = previousRepair?.hasSheet ? store.generatedSheet(projectId, job.id, previousRepair.attempt) : null;
+    const previousRepair = (await store.generationLog(projectId, job.id)).find(entry => entry.request.repairOf === repairAttempt);
+    const savedSheet = previousRepair?.hasSheet ? await store.generatedSheet(projectId, job.id, previousRepair.attempt) : null;
     const parts = await repairWhiteComposition(source, draft, {
       apiKey, model: job.model, edit, ...backgroundOptions(savedSheet ? previousRepair.attempt : token), savedSheet,
     });

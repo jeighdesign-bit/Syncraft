@@ -1,6 +1,6 @@
 import { after } from 'next/server';
 import { objectProject, errorResponse } from '@/lib/objectLayers/request';
-import { jobStore } from '@/lib/objectLayers/store.mjs';
+import { jobStore } from '@/lib/objectLayers/workspaceStore';
 import { isLayerHidden, layerError } from '@/lib/objectLayers/review.mjs';
 import { prepareLayerToolResult, selectedLayerImage, visibleLayerInkBounds } from '@/lib/objectLayers/layerToolImage.mjs';
 import { runLayerToolProvider } from '@/lib/objectLayers/layerToolProvider';
@@ -40,13 +40,13 @@ async function processLayer({ store, job, project, user, operation, key, row, pr
     charge = await chargeCreditsVerified({ userId: user.id, projectId: project.id,
       feature: 'layer_' + key, action: 'Separate Art ' + tool.label, amount: tool.cost,
       idempotencyKey: 'separate-art-layer:' + operation, metadata: { job: job.id, layer: row.ids[0], tool: key } });
-    store.setLayerToolCharge(operation, charge.transactionId);
+    await store.setLayerToolCharge(operation, charge.transactionId);
     if (charge.replayed) throw new Error('This layer action was already submitted');
     const result = await runLayerToolProvider(key, source.image, prompt);
     receipt = result.receipt;
     const part = await prepareLayerToolResult(key, source, result.buffer);
-    const inkById = await visibleLayerInkBounds(store, project.id, store.get(project.id, job.id));
-    store.finishLayerTool(project.id, job.id, operation, row, tool.label, part, inkById);
+    const inkById = await visibleLayerInkBounds(store, project.id, await store.get(project.id, job.id));
+    await store.finishLayerTool(project.id, job.id, operation, row, tool.label, part, inkById);
   } catch (error) {
     let message = error.code === 'INSUFFICIENT_CREDITS'
       ? 'This action needs ' + tool.cost + ' credits.'
@@ -61,11 +61,11 @@ async function processLayer({ store, job, project, user, operation, key, row, pr
         console.error('[Separate Art layer] Could not refund layer action', operation);
       }
     }
-    store.failLayerTool(operation, message, refundPending);
+    await store.failLayerTool(operation, message, refundPending);
     console.warn('[Separate Art layer]', key, error.code || error.name, error.status || '');
     if (!receipt) return;
   }
-  const state = store.layerToolStatus(project.id, job.id, user.id, operation);
+  const state = await store.layerToolStatus(project.id, job.id, user.id, operation);
   if (state?.status === 'succeeded') await markCreditTransaction({ transactionId: charge.transactionId, status: 'succeeded' });
   if (receipt) await recordProviderUsage({ ...receipt, creditTransactionId: charge.transactionId, projectId: project.id,
     userId: user.id, isOwnerTest: charge.isOwnerTest, metadata: { job: job.id, layer: row.ids[0], tool: key } });
@@ -74,17 +74,17 @@ async function processLayer({ store, job, project, user, operation, key, row, pr
 export async function GET(request) {
   try {
     const { project, params, user } = await objectProject(request);
-    const store = jobStore(), id = params.get('job');
+    const store = jobStore(project.id), id = params.get('job');
     if (params.has('svg')) {
       const part = params.get('svg');
       if (!unsignedInteger(part)) throw layerError('Choose a valid layer.', 400);
-      return new Response(store.layerVector(project.id, id, Number(part)), { headers: {
+      return new Response(await store.layerVector(project.id, id, Number(part)), { headers: {
         ...noStore, 'Content-Type': 'image/svg+xml', 'Content-Disposition': 'attachment; filename="layer-' + part + '.svg"',
         'Content-Security-Policy': "default-src 'none'; sandbox", 'X-Content-Type-Options': 'nosniff',
       } });
     }
     const operation = operationKey(user.id, params.get('operation'));
-    const action = store.layerToolStatus(project.id, id, user.id, operation);
+    const action = await store.layerToolStatus(project.id, id, user.id, operation);
     if (!action) throw layerError('This layer action has not been started.', 404);
     const interrupted = action.status === 'running' && action.started < Date.now() - 360_000;
     if (interrupted || action.status === 'refund_pending') {
@@ -94,11 +94,11 @@ export async function GET(request) {
         catch { return Response.json({ state: 'refund_pending' }, { headers: noStore }); }
         message += ' Credits refunded.';
       }
-      store.failLayerTool(operation, message);
+      await store.failLayerTool(operation, message);
       return Response.json({ state: 'failed', error: message }, { headers: noStore });
     }
     return Response.json({ state: action.status, result: action.result, error: action.error,
-      ...(action.status === 'succeeded' ? { job: store.get(project.id, id) } : {}) }, { headers: noStore });
+      ...(action.status === 'succeeded' ? { job: await store.get(project.id, id) } : {}) }, { headers: noStore });
   } catch (error) { return errorResponse(error); }
 }
 
@@ -109,9 +109,9 @@ export async function POST(request) {
     if (!Object.hasOwn(tools, key) || !unsignedInteger(target) || !unsignedInteger(revision))
       throw layerError('Choose a valid layer and action.', 400);
     const operation = operationKey(user.id, params.get('operation'));
-    const store = jobStore();
+    const store = jobStore(project.id);
     const accepted = () => Response.json({ state: 'accepted' }, { status: 202, headers: noStore });
-    if (store.layerToolStatus(project.id, id, user.id, operation)) return accepted();
+    if (await store.layerToolStatus(project.id, id, user.id, operation)) return accepted();
     let prompt = '';
     if (key === 'edit') {
       if (Number(request.headers.get('content-length')) > 4096) throw layerError('The layer edit prompt is too long.', 413);
@@ -121,11 +121,11 @@ export async function POST(request) {
     }
     const limit = await enforceRateLimit({ namespace: 'separate-art-layer-actions', identifier: user.id, max: 20, window: '5 m', windowMs: 300000 });
     if (!limit.success) return limit.response;
-    const current = store.get(project.id, id);
+    const current = await store.get(project.id, id);
     const row = current.review.find(item => item.ids[0] === Number(target));
     if (!row || isLayerHidden(row, current.review[0]?.designGroupHidden))
       throw layerError('Select a visible artwork layer.', 409);
-    const { claimed, job } = store.claimLayerTool(project.id, id, user.id, operation, Number(revision));
+    const { claimed, job } = await store.claimLayerTool(project.id, id, user.id, operation, Number(revision));
     if (claimed) after(() => processLayer({ store, job, project, user, operation, key, row, prompt }));
     return accepted();
   } catch (error) { return errorResponse(error); }

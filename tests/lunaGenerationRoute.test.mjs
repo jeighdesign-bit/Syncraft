@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { artworkResponse } from '../src/lib/objectLayers/artworkResponse.mjs';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
@@ -112,6 +113,7 @@ async function setup(t, { failFirstEdit = false, failFirstRemoval = false, unreg
   }
   const project = { id: 'jersey', name: 'Jersey', ...(savedUpscale && { generated_image_url: 'flat', upscaled_image_url: 'hd' }) };
   const handlers = vm.runInNewContext(route + '\n({ GET, POST })', {
+    artworkResponse,
     process: { env: { OBJECT_LAYERS_PROVIDER: 'vela' } },
     getSeparateArtSettings: () => getSeparateArtSettings('vela'),
     NANO_BANANA_LAYER_MODEL: 'google/nano-banana-3/layer-decomposition',

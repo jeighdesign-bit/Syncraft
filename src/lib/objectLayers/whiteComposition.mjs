@@ -406,7 +406,7 @@ export async function readBackgroundRemovedComposition(source, sheet, { removeBa
   await rejectRepeatedSource(source, rawSheet, count);
   const { width, height } = await sharp(source).metadata();
   let cutout;
-  try { cutout = savedCutout?.() ?? await removeBackground(sheet); }
+  try { cutout = (await savedCutout?.()) ?? await removeBackground(sheet); }
   catch (cause) {
     const error = layerError('Background Remover could not process the saved VELA sheet. Retry background removal.', 502);
     error.cause = cause;
@@ -418,7 +418,7 @@ export async function readBackgroundRemovedComposition(source, sheet, { removeBa
     throw layerError('Background Remover returned a cutout with unexpected dimensions or no transparency.', 422);
   }
   const transparent = await raster.toColourspace('srgb').raw().toBuffer({ resolveWithObject: true });
-  saveCutout?.(cutout, false);
+  await saveCutout?.(cutout, false);
   const regions = packedLayout ? null : sheetRegions(transparent, count);
   const sourcePreview = await sharp(source).resize({ width: 384, height: 384, fit: 'inside', withoutEnlargement: true })
     .toColourspace('srgb').ensureAlpha().raw().toBuffer();
@@ -431,10 +431,10 @@ export async function readBackgroundRemovedComposition(source, sheet, { removeBa
         sourcePreview, removeBackground: retryRemoval ? removeBackground : null });
     if (updatedCutout) {
       cutout = await sharp(transparent.data, { raw: transparent.info }).png().toBuffer();
-      saveCutout?.(cutout, false);
+      await saveCutout?.(cutout, false);
     }
     if (!tiles) throw incompleteCutout();
-    saveCutout?.(cutout, true);
+    await saveCutout?.(cutout, true);
     if (packedLayout) return registerPackedComposition(source, tiles, width, height, background, sourcePreview,
       reportDraft && saveRepairDraft ? draft => {
         hasGutterDraft = true;
@@ -863,7 +863,7 @@ export async function repairWhiteComposition(source, draft, { apiKey, model, edi
   const { data: rgba, info } = await sharp(cutout, { limitInputPixels: size * size }).toColourspace('srgb')
     .raw().toBuffer({ resolveWithObject: true });
   if (info.channels !== 4 || info.width !== opaque.info.width || info.height !== opaque.info.height) throw incompleteCutout();
-  saveCutout?.(cutout, false);
+  await saveCutout?.(cutout, false);
   const cell = { left: 0, top: 0, width: info.width, height: info.height };
   const { tiles } = await readCutoutRegions([cell], opaque, { data: rgba, info }, { width, height,
     allowPlate: Boolean(foreground), plateOnly: Boolean(foreground) });
@@ -884,7 +884,7 @@ export async function repairWhiteComposition(source, draft, { apiKey, model, edi
       stack = await verifyGroupedBackdrop(source, plate, lifted);
       if (!stack) throw error;
     }
-    saveCutout?.(cutout, true);
+    await saveCutout?.(cutout, true);
     return backgroundPlateComposition(width, height, stack, true);
   }
   const card = { ...tile.cut, data: await cutoutRaster(tile).extract(tile.cut).raw().toBuffer() };
@@ -899,7 +899,7 @@ export async function repairWhiteComposition(source, draft, { apiKey, model, edi
   const id = Math.max(...parts.map(part => part.id)) + 1;
   const repaired = [...parts, { ...object, id, name: 'Layer ' + id }];
   await verifyComposition(source, compositionStack(repaired), width, height, '#fff', true);
-  saveCutout?.(cutout, true);
+  await saveCutout?.(cutout, true);
   return repaired;
 }
 

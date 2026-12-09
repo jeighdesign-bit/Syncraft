@@ -2,7 +2,7 @@ import { authenticateRequest, getProjectAccess, PROJECT_ACCESS } from '@/lib/pro
 import { layerError, pilotEnabled } from './review.mjs';
 
 export async function objectProject(request) {
-  if (!pilotEnabled) throw layerError('Object Layers PSD is available in local development.', 404);
+  if (!pilotEnabled) throw layerError('Separate Art is unavailable here.', 404);
   const params = new URL(request.url).searchParams;
   const id = params.get('project');
   if (!id || !/^[\w-]{1,80}$/.test(id)) throw layerError('Choose a project.', 400);

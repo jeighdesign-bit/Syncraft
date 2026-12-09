@@ -9,11 +9,12 @@ import { layerOutputDocument, renderToolSource } from '@/lib/objectLayers/photos
 import { projectExpiresAt } from '@/lib/projectAccess';
 import { fetchStoredAsset } from '@/lib/storageDownload';
 import { DEFAULT_MAX_UPSCALED_IMAGE_BYTES, isOwnedStorageUrl, responseToLimitedBuffer } from '@/lib/ssrf';
-import { jobStore } from '@/lib/objectLayers/store.mjs';
+import { jobStore } from '@/lib/objectLayers/workspaceStore';
 import { layerError, needsFreshVelaSheet, rasterChoices, VELA_DESIGN_VERSION } from '@/lib/objectLayers/review.mjs';
 import { getSeparateArtSettings } from '@/lib/objectLayers/settings.mjs';
 import { normalizeSource, previewImages, readOwners } from '@/lib/objectLayers/raster.mjs';
 import { objectProject, errorResponse } from '@/lib/objectLayers/request';
+import { artworkResponse } from '@/lib/objectLayers/artworkResponse.mjs';
 import { isLocalOpenAiRequest, localOpenAiModel, readLocalOpenAiKey } from '@/lib/localOpenAiExtraction.mjs';
 import { generateVelaLayers } from '@/lib/objectLayers/generateVelaLayers.mjs';
 import { generateNanoBananaLayers, NANO_BANANA_LAYER_MODEL } from '@/lib/objectLayers/nanoBananaLayers.mjs';
@@ -37,42 +38,42 @@ function separationCreditsError(creditCost) {
 export async function GET(request) {
   try {
     const { project, params } = await objectProject(request);
-    const store = jobStore(), id = params.get('job');
+    const store = jobStore(project.id), id = params.get('job');
     const output = params.get('resolution') === 'output';
     if (!id) {
       const sources = rasterChoices(project).map(({ key, label }) => ({ key, label }));
       const standalone = sources.some(({ key }) => key === 'original');
-      const jobs = store.list(project.id).filter(job => standalone || !sources.length || store.usesUpscaledSource(project.id, job.id));
+      const jobs = await store.list(project.id, { upscaledOnly: !standalone && sources.length > 0 });
       const { velaPro, creditCost } = getSeparateArtSettings();
       return Response.json({ name: project.name, trace_type: project.trace_type, standalone, separationModel: separationModel(velaPro),
         separationVelaPro: velaPro, separationCreditCost: creditCost, sources, jobs });
     }
-    if (params.get('view') === 'activity') return Response.json(store.generationLog(project.id, id).reverse().map(entry => ({
+    if (params.get('view') === 'activity') return Response.json((await store.generationLog(project.id, id)).reverse().map(entry => ({
       attempt: entry.attempt, time: entry.startedAt,
       type: entry.hasSheet || entry.response?.status === 'layers_received' ? 'success'
         : entry.response?.message ? 'error' : 'system',
       text: entry.hasSheet || entry.response?.status === 'layers_received' ? 'The provider returned the separated artwork.'
         : entry.response?.message || 'Layer generation requested.',
     })), { headers: { 'Cache-Control': 'private, no-store' } });
-    if (params.get('view') === 'generation-log') return Response.json(store.generationLog(project.id, id), {
+    if (params.get('view') === 'generation-log') return Response.json(await store.generationLog(project.id, id), {
       headers: { 'Cache-Control': 'private, no-store' },
     });
-    if (params.get('view') === 'generated-sheet') return new Response(store.generatedSheet(project.id, id, params.get('attempt') || ''), {
+    if (params.get('view') === 'generated-sheet') return artworkResponse(await store.generatedSheet(project.id, id, params.get('attempt') || ''), {
       headers: { 'Content-Type': 'image/png', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff' },
     });
-    if (params.get('view') === 'source') return new Response(store.source(project.id, id), {
+    if (params.get('view') === 'source') return artworkResponse(await store.source(project.id, id), {
       headers: { 'Content-Type': 'image/png', 'Cache-Control': 'private, no-store' },
     });
     if (params.get('view') === 'thumbnail') {
-      const image = await sharp(store.source(project.id, id)).resize({ width: 1024, height: 1024, fit: 'inside', withoutEnlargement: true }).png().toBuffer();
-      return new Response(image, { headers: { 'Content-Type': 'image/png' } });
+      const image = await sharp(await store.source(project.id, id)).resize({ width: 1024, height: 1024, fit: 'inside', withoutEnlargement: true }).png().toBuffer();
+      return artworkResponse(image, { headers: { 'Content-Type': 'image/png' } });
     }
     if (params.get('view') === 'layer') {
       const part = params.get('part');
       if (!/^\d+$/.test(part ?? '') || !Number.isSafeInteger(Number(part))) throw layerError('Choose a valid layer.', 400);
-      const job = store.get(project.id, id);
+      const job = await store.get(project.id, id);
       const scale = output ? sheetOutputScale(job) : 1;
-      let image = store.layerImage(project.id, id, Number(part), scale > 1);
+      let image = await store.layerImage(project.id, id, Number(part), scale > 1);
       if (scale > 1) {
         const object = job.objects.find(item => item.id === Number(part));
         const bounds = sheetPartBounds(object, scale);
@@ -82,7 +83,7 @@ export async function GET(request) {
     }
     if (params.get('view') === 'preview') {
       if (output || params.get('resolution') === 'native') {
-        const job = store.get(project.id, id);
+        const job = await store.get(project.id, id);
         if (job.state !== 'ready') throw layerError('Finish separating this version first.', 409);
         if (job.engine === 'vela') {
           const scale = output ? sheetOutputScale(job) : 1;
@@ -90,11 +91,11 @@ export async function GET(request) {
           return Response.json({ width: job.width * scale, height: job.height * scale, outputScale: scale, parts });
         }
       }
-      const { source, owners, backdrop, job, parts } = store.assets(project.id, id);
+      const { source, owners, backdrop, job, parts } = await store.assets(project.id, id);
       if (parts) return Response.json(await sheetPreview(source, parts, job.width, job.height));
       return Response.json(await previewImages(source, await readOwners(owners), job.width, job.height, backdrop));
     }
-    return Response.json(store.get(project.id, id));
+    return Response.json(await store.get(project.id, id));
   } catch (error) { return errorResponse(error); }
 }
 
@@ -128,24 +129,24 @@ export async function POST(request) {
     if (!['prepare', 'separate', 'upgrade-design', 'object-frame', 'export-image'].includes(action)) throw layerError('Unknown artwork action.', 400);
     const limit = await enforceRateLimit({ namespace: 'object-layers:' + action, identifier: user.id, max: 12, window: '5 m', windowMs: 300_000 });
     if (!limit.success) return limit.response;
-    const store = jobStore();
+    const store = jobStore(project.id);
     if (action === 'export-image') {
       let format;
       try { format = artworkImageFormat(params.get('format')); } catch { throw layerError('Choose PNG or JPEG.', 400); }
-      const job = store.get(project.id, params.get('job'));
+      const job = await store.get(project.id, params.get('job'));
       const ready = job.state === 'ready';
       const revision = params.get('revision');
       if (revision !== (ready ? String(job.revision) : null)) throw layerError('The artwork changed. Try exporting again.', 409);
       let png;
       if (ready) {
         const scale = sheetOutputScale(job);
-        const assets = store.assets(project.id, job.id, scale > 1);
+        const assets = await store.assets(project.id, job.id, scale > 1);
         if (assets.job.revision !== job.revision) throw layerError('The artwork changed. Try exporting again.', 409);
         png = await renderToolSource(await layerOutputDocument(assets, scale), 'composition', scale, { allowEmpty: true });
       } else {
-        png = store.source(project.id, job.id);
+        png = await store.source(project.id, job.id);
       }
-      return new Response(await encodeArtworkImage(png, format), { headers: {
+      return artworkResponse(await encodeArtworkImage(png, format), { headers: {
         'Content-Type': format === 'jpg' ? 'image/jpeg' : 'image/png',
         'Content-Disposition': 'attachment; filename="' + artworkExportName(project.name) + '.' + format + '"',
         'Cache-Control': 'private, no-store',
@@ -162,33 +163,33 @@ export async function POST(request) {
     const expires = projectExpiresAt(project).getTime();
     if (rasterChoices(project).some(({ key }) => key !== 'original')) {
       const newSource = action === 'prepare' && params.get('source') !== 'saved';
-      const isHD = newSource ? params.get('source') === 'upscaled' : store.usesUpscaledSource(project.id, params.get('job'));
+      const isHD = newSource ? params.get('source') === 'upscaled' : await store.usesUpscaledSource(project.id, params.get('job'));
       if (!isHD) throw layerError('Open the upscaled artwork to generate layers for this project.', 409);
     }
     if (action === 'object-frame') {
-      const parent = store.get(project.id, params.get('job'));
+      const parent = await store.get(project.id, params.get('job'));
       if (parent.state !== 'ready' || parent.engine !== 'vela') throw layerError('Open a separated artwork first.', 409);
       const redraw = params.get('generate') === '1';
       if ((parent.objects[0]?.objectFrame || (originalLayout && parent.objects[0]?.originalLayout)) && !redraw) return Response.json(parent);
-      const source = store.source(project.id, parent.id);
+      const source = await store.source(project.id, parent.id);
       const size = await sharp(source).metadata();
-      const draft = store.prepare(project.id, originalLayout ? 'Original composition' : 'Object sheet', source, size.width, size.height, expires, redraw ? model : parent.model,
+      const draft = await store.prepare(project.id, originalLayout ? 'Original composition' : 'Object sheet', source, size.width, size.height, expires, redraw ? model : parent.model,
         (redraw ? 'generate-frame:' : 'arrange-frame:') + (originalLayout ? 'complete-objects:' : '') + parent.id);
       if (redraw) return Response.json(draft);
-      const token = store.claim(project.id, draft.id);
+      const token = await store.claim(project.id, draft.id);
       if (token) {
         try {
-          const { parts } = store.assets(project.id, parent.id);
+          const { parts } = await store.assets(project.id, parent.id);
           const frame = await frameSavedObjects(source, parts, parent.label.endsWith('· Whole objects'), originalLayout);
           await store.finishObjectFrame(project.id, draft.id, token, frame);
-        } catch (err) { store.fail(project.id, draft.id, token, err.message); throw err; }
+        } catch (err) { await store.fail(project.id, draft.id, token, err.message); throw err; }
       }
-      return Response.json(store.get(project.id, draft.id));
+      return Response.json(await store.get(project.id, draft.id));
     }
     if (action === 'prepare') {
       const kind = params.get('source');
       if (kind === 'saved') {
-        return Response.json(store.prepareFromSaved(project.id, params.get('job'), expires, model));
+        return Response.json(await store.prepareFromSaved(project.id, params.get('job'), expires, model));
       }
       const bytes = await loadSource(request, project, kind);
       let source;
@@ -197,22 +198,22 @@ export async function POST(request) {
       const { width, height } = await sharp(source).metadata();
       const label = rasterChoices(project).find(s => s.key === kind)?.label || 'Attached artwork';
       const layoutKey = originalLayout ? 'complete-objects-v1' : 'object-frame-v1';
-      return Response.json(store.prepare(project.id, label, source, width, height, expires, model,
+      return Response.json(await store.prepare(project.id, label, source, width, height, expires, model,
         kind === 'upscaled' ? layoutKey + ':upscaled' : layoutKey));
     }
-    let job = store.get(project.id, params.get('job'));
+    let job = await store.get(project.id, params.get('job'));
     if (job.engine !== 'vela') throw layerError('Prepare this artwork for separation first.', 409);
     if (job.state === 'running') return Response.json(job);
 
     if (velaPro) {
       if (job.state === 'ready') return Response.json(job);
       if (job.model !== model) {
-        const source = store.source(project.id, job.id);
+        const source = await store.source(project.id, job.id);
         const size = await sharp(source).metadata();
-        job = store.prepare(project.id, job.label, source, size.width, size.height, expires, model, 'nano-banana-3:' + job.id);
+        job = await store.prepare(project.id, job.label, source, size.width, size.height, expires, model, 'nano-banana-3:' + job.id);
       }
       const id = job.id;
-      const staged = store.hasStagedNativeLayers(project.id, id);
+      const staged = await store.hasStagedNativeLayers(project.id, id);
       const apiKey = process.env.FAL_KEY;
       if (!staged && !apiKey) throw layerError('Configure the server-side fal API key to generate layers.', 503);
       if (!staged && !job.resumeSeparation) {
@@ -222,15 +223,15 @@ export async function POST(request) {
           return Response.json({ code: 'INSUFFICIENT_CREDITS', error: separationCreditsError(creditCost).message }, { status: 403 });
         }
       }
-      const token = store.claim(project.id, id);
+      const token = await store.claim(project.id, id);
       if (token) after(async () => {
         try {
-          if (!store.hasStagedNativeLayers(project.id, id)) {
+          if (!(await store.hasStagedNativeLayers(project.id, id))) {
             await generateNanoBananaLayers({ store, projectId: project.id, job, token, apiKey });
           }
           // The validated images are already durable. A billing retry reuses
           // both those files and the same ledger key for this artwork version.
-          store.get(project.id, id);
+          await store.get(project.id, id);
           const charge = await chargeCreditsVerified({
             userId: user.id, projectId: project.id, feature: 'separate_art', action: 'Separate Art',
             amount: creditCost, idempotencyKey: 'separate-art:' + id, metadata: { model, versionId: id },
@@ -239,7 +240,7 @@ export async function POST(request) {
             throw layerError('Could not confirm payment for these layers. Retry to open the saved result.', 503);
           });
           try {
-            store.publishNativeLayers(project.id, id, token);
+            await store.publishNativeLayers(project.id, id, token);
           } catch (error) {
             if (error.status === 404) await refundCreditVerified({ chargeTransactionId: charge.transactionId,
               reason: 'Separate Art result expired before publication', action: 'Separate Art refund' });
@@ -247,15 +248,15 @@ export async function POST(request) {
           }
           await markCreditTransaction({ transactionId: charge.transactionId, status: 'succeeded' });
         } catch (error) {
-          store.fail(project.id, id, token, error?.status ? error.message : 'Could not finish the separation. Try again.');
+          await store.fail(project.id, id, token, error?.status ? error.message : 'Could not finish the separation. Try again.');
         }
       });
-      return Response.json(store.get(project.id, id));
+      return Response.json(await store.get(project.id, id));
     }
 
     if (!isLocalOpenAiRequest(request)) throw layerError('VELA is unavailable in this environment.', 503);
     if (job.state === 'ready') {
-      if (!store.generationLog(project.id, job.id).some(entry => entry.hasSheet)) {
+      if (!(await store.generationLog(project.id, job.id)).some(entry => entry.hasSheet)) {
         throw layerError('VELA needs a prepared artwork version to generate new layers.', 409);
       }
       return Response.json(job);
@@ -268,21 +269,21 @@ export async function POST(request) {
     if (!reuseAttempt && !model.endsWith('-sunburst')) throw layerError('Separate Artwork requires a configured Sunburst image model.', 503);
     if (!reuseAttempt && !apiKey) throw layerError('Configure the existing server-side VELA key to generate layers.', 503);
     if (!reuseAttempt && !repairAttempt && (job.design_version < VELA_DESIGN_VERSION || job.model !== model)) {
-      job = store.prepare(project.id, job.label, store.source(project.id, job.id), job.width, job.height, expires, model,
+      job = await store.prepare(project.id, job.label, await store.source(project.id, job.id), job.width, job.height, expires, model,
         originalLayout ? 'complete-objects-v1' : 'object-frame-v1');
     }
     const id = job.id;
-    const token = store.claim(project.id, id, { reassemble: Boolean(reuseAttempt) });
+    const token = await store.claim(project.id, id, { reassemble: Boolean(reuseAttempt) });
     if (token) after(async () => {
       try {
         await generateVelaLayers({ store, projectId: project.id, job, token, apiKey, originalLayout, reuseAttempt, repairAttempt });
       } catch (error) {
         const message = error?.message || 'Could not regenerate the object sheet.';
         const retryRepair = repairAttempt && (error?.status !== 422 || message.startsWith('Background Remover'));
-        store.fail(project.id, id, token, message, error?.repairAttempt || (retryRepair ? repairAttempt : null));
+        await store.fail(project.id, id, token, message, error?.repairAttempt || (retryRepair ? repairAttempt : null));
       }
     });
-    return Response.json(store.get(project.id, id));
+    return Response.json(await store.get(project.id, id));
   } catch (error) { return errorResponse(error); }
 }
 
@@ -290,6 +291,6 @@ export async function PATCH(request) {
   try {
     const { project, params } = await objectProject(request);
     const { rows, revision } = await request.json();
-    return Response.json(jobStore().save(project.id, params.get('job'), revision, rows));
+    return Response.json(await jobStore(project.id).save(project.id, params.get('job'), revision, rows));
   } catch (error) { return errorResponse(error); }
 }

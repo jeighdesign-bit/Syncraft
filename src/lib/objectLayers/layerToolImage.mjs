@@ -34,7 +34,7 @@ export async function visibleLayerInkBounds(store, project, job) {
   const measured = new Map();
   for (const part of job.objects) {
     if (!visibleIds.has(part.id) || part.inkBounds) continue;
-    const image = Buffer.from(store.layerImage(project, job.id, part.id));
+    const image = Buffer.from(await store.layerImage(project, job.id, part.id));
     measured.set(part.id, await imageInkBounds(image, part));
   }
   return measured;
@@ -62,7 +62,7 @@ export async function selectedLayerImage(store, project, job, row) {
     const x = part.left - left, y = part.top - top;
     const w = Math.max(1, pixel(x + part.width) - pixel(x));
     const h = Math.max(1, pixel(y + part.height) - pixel(y));
-    const image = Buffer.from(store.layerImage(project, job.id, part.id, true));
+    const image = Buffer.from(await store.layerImage(project, job.id, part.id, true));
     overlays.push({
       input: await sharp(image, imageOptions).resize(w, h, { fit: 'fill' }).png().toBuffer(),
       left: Math.min(pixel(x), pixel(width) - w), top: Math.min(pixel(y), pixel(height) - h),

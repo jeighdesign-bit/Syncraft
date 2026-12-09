@@ -266,22 +266,22 @@ export async function readCompositionSheet(source, sheet, key) {
 }
 
 export async function upgradePackedBackdrop(store, project, id) {
-  const job = store.get(project, id);
+  const job = await store.get(project, id);
   if (!job.savedCompositionAttempt || !job.objects[0]?.originalLayout || job.objects[0].packedBackdropChecked || job.state !== 'ready') return job;
-  const sheet = store.generatedSheet(project, id, job.savedCompositionAttempt);
+  const sheet = await store.generatedSheet(project, id, job.savedCompositionAttempt);
   const { data, info } = await sharp(sheet, { limitInputPixels: SIZE * SIZE }).toColourspace('srgb').ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const cards = await packedCards(data, info.width, info.height, packedRoles);
-  const replacement = cards?.length ? await repairSavedPackedBackdrop(store.assets(project, id).parts, cards[0]) : null;
+  const replacement = cards?.length ? await repairSavedPackedBackdrop((await store.assets(project, id)).parts, cards[0]) : null;
   return store.finishPackedBackdrop(project, id, replacement);
 }
 
 export async function upgradeBackgroundObjects(store, project, id) {
-  const job = store.get(project, id);
+  const job = await store.get(project, id);
   if (!needsBackgroundObjectUpgrade(job)) return job;
-  const sheet = store.generatedSheet(project, id, job.savedCompositionAttempt);
+  const sheet = await store.generatedSheet(project, id, job.savedCompositionAttempt);
   const { data, info } = await sharp(sheet, { limitInputPixels: SIZE * SIZE }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
   const cards = await packedCards(data, info.width, info.height, packedRoles);
-  const { parts } = store.assets(project, id);
+  const { parts } = await store.assets(project, id);
   const split = cards?.[0].group === 'Background Design' && await splitCombinedBackground(
     await readRaster(parts[1].image), cards[0], parts.slice(2), Math.max(...parts.map(p => p.id)) + 1);
   return store.finishBackgroundObjects(project, id, job.revision, split);

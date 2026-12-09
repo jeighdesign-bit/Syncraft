@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { artworkResponse } from '../src/lib/objectLayers/artworkResponse.mjs';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
@@ -59,6 +60,7 @@ test('a Workspace upload opens directly in Separate Art and reopens its saved dr
   assert.equal(project.user_id, user.id);
 
   const handlers = vm.runInNewContext(route + '\n({ GET, POST })', {
+    artworkResponse,
     sharp, Response, layerError, rasterChoices, normalizeSource, NANO_BANANA_LAYER_MODEL,
     getSeparateArtSettings: () => getSeparateArtSettings('nano-banana'),
     process: { env: {} }, projectExpiresAt: () => new Date(Date.now() + 60000),
@@ -119,6 +121,7 @@ test('Separate Art checks credit balance, charges once after validation, and res
     },
   };
   const handlers = vm.runInNewContext(route + '\n({ GET, POST })', {
+    artworkResponse,
     sharp, Response, layerError, rasterChoices, NANO_BANANA_LAYER_MODEL,
     getSeparateArtSettings: () => getSeparateArtSettings('nano-banana'),
     process: { env: { FAL_KEY: 'mock-key' } }, projectExpiresAt: () => new Date(expires),

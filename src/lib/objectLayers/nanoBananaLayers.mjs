@@ -108,11 +108,11 @@ export async function nativeArtworkParts(images) {
 
 export async function generateNanoBananaLayers({ store, projectId, job, token, apiKey,
   fal = createFalClient({ credentials: apiKey }), fetchImpl = fetch, fetchLayer = downloadLayer }) {
-  const previous = store.generationLog(projectId, job.id).find(entry => entry.response);
+  const previous = (await store.generationLog(projectId, job.id)).find(entry => entry.response);
   let requestId = previous?.response?.status === 'provider_pending' ? previous.response.requestId : null;
-  const reference = requestId ? null : await prepareNanoBananaReference(store.source(projectId, job.id));
+  const reference = requestId ? null : await prepareNanoBananaReference(await store.source(projectId, job.id));
   const endpoint = 'https://queue.fal.run/' + NANO_BANANA_LAYER_MODEL;
-  store.beginGeneration(projectId, job.id, token, {
+  await store.beginGeneration(projectId, job.id, token, {
     provider: 'fal', endpoint, model: NANO_BANANA_LAYER_MODEL, prompt, settings,
     ...(requestId && { resumedRequest: requestId }),
     inputs: reference ? [{ filename: reference.filename, mime: reference.mime, bytes: reference.image.length,
@@ -136,7 +136,7 @@ export async function generateNanoBananaLayers({ store, projectId, job, token, a
       if (typeof request_id !== 'string' || !/^[\w-]{1,120}$/.test(request_id)) throw layerError('Nano Banana did not return a request ID.', 502);
       requestId = request_id;
     }
-    store.finishGeneration(job.id, token, { status: 'provider_pending', requestId });
+    await store.finishGeneration(job.id, token, { status: 'provider_pending', requestId });
     const queued = { requestId, abortSignal: signal };
     while ((await fal.queue.status(NANO_BANANA_LAYER_MODEL, queued)).status !== 'COMPLETED') {
       await wait(1500, undefined, { signal });
@@ -147,17 +147,17 @@ export async function generateNanoBananaLayers({ store, projectId, job, token, a
       layers.some(layer => typeof layer?.url !== 'string')) {
       throw layerError('Nano Banana did not return usable artwork layers.', 422);
     }
-    store.finishGeneration(job.id, token, { status: 'provider_pending', requestId, stage: 'arranging' });
+    await store.finishGeneration(job.id, token, { status: 'provider_pending', requestId, stage: 'arranging' });
     const images = await Promise.all(layers.map(layer => fetchLayer(layer, signal)));
     const parts = await nativeArtworkParts(images);
-    store.stageNativeLayers(projectId, job.id, token, parts);
-    store.finishGeneration(job.id, token, { status: 'layers_received', requestId, layerCount: parts.length,
+    await store.stageNativeLayers(projectId, job.id, token, parts);
+    await store.finishGeneration(job.id, token, { status: 'layers_received', requestId, layerCount: parts.length,
       width: parts[0].width, height: parts[0].height });
   } catch (error) {
     const retry = requestId && ![400, 404, 410, 413, 422].includes(error.status);
     const message = retry ? 'Could not finish loading the generated layers. Retry to resume the same request.'
       : providerFailureMessage(error);
-    store.finishGeneration(job.id, token, { status: retry ? 'provider_pending' : 'provider_error', requestId, message,
+    await store.finishGeneration(job.id, token, { status: retry ? 'provider_pending' : 'provider_error', requestId, message,
       httpStatus: error.status ?? null });
     throw layerError(message, 502);
   }

@@ -13,6 +13,8 @@ const LEASE_MS = 6 * 60_000;
 const VELA_PSD_VERSION = 2;
 const REASSEMBLING = 'Reassembling saved layers.';
 const STAGED_LAYER_METHOD = 'Awaiting layer payment';
+const upscaledSource = `(label='Upscaled artwork' OR EXISTS (SELECT 1 FROM jobs hd
+  WHERE hd.project=jobs.project AND hd.label='Upscaled artwork' AND hd.source=jobs.source))`;
 const fields = `id, label, width, height, state, attempt_at, message, method, engine, model, design_version, objects, review, revision, updated_at, repair_attempt AS repairAttempt,
   CASE WHEN state='running' THEN COALESCE(
     (SELECT CASE WHEN sheet IS NOT NULL OR json_extract(response, '$.stage') = 'arranging' THEN 'arranging' ELSE 'generating' END
@@ -104,11 +106,13 @@ export function openJobStore(filename) {
     purge, close: () => db.close(), get,
     usesUpscaledSource(project, id) {
       // Older redraws have a new label but retain the exact source of their parent.
-      return Boolean(db.prepare(`SELECT 1 FROM jobs j WHERE j.project=? AND j.id=? AND
-        (j.label='Upscaled artwork' OR EXISTS (SELECT 1 FROM jobs hd
-          WHERE hd.project=j.project AND hd.label='Upscaled artwork' AND hd.source=j.source))`).get(project, id));
+      return Boolean(db.prepare(`SELECT 1 FROM jobs WHERE project=? AND id=? AND ${upscaledSource}`).get(project, id));
     },
-    list: project => db.prepare('SELECT ' + fields + ' FROM jobs WHERE project=? AND expires>? ORDER BY updated_at DESC').all(project, Date.now()).map(unpack),
+    list(project, { upscaledOnly = false } = {}) {
+      const filter = upscaledOnly ? ' AND ' + upscaledSource : '';
+      return db.prepare('SELECT ' + fields + ' FROM jobs WHERE project=? AND expires>?' + filter + ' ORDER BY updated_at DESC')
+        .all(project, Date.now()).map(unpack);
+    },
     prepare(project, label, source, width, height, expires, velaModel, retryOf) {
       const engine = velaModel ? 'vela' : process.env.OBJECT_LAYERS_ENGINE === 'qwen' ? 'qwen' : 'semantic';
       const model = velaModel || (engine === 'qwen' ? 'fal-ai/qwen-image-layered' : process.env.OBJECT_LAYERS_GEMINI_MODEL || 'gemini-3.5-flash-lite');

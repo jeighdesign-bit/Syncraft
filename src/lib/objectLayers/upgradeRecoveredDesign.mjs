@@ -4,12 +4,12 @@ import { BACKGROUND_DESIGN, hasFragmentedDesign, needsRecoveredDesignUpgrade } f
 import { recoverWholeObjects } from './wholeObjects.mjs';
 
 export async function upgradeRecoveredDesign(store, project, id) {
-  const job = store.get(project, id);
+  const job = await store.get(project, id);
   if (!needsRecoveredDesignUpgrade(job)) {
     const existing = job.objects[0]?.visibleDesignVersion;
-    return existing ? store.get(project, existing) : job;
+    return existing ? await store.get(project, existing) : job;
   }
-  const { parts, source } = store.assets(project, id);
+  const { parts, source } = await store.assets(project, id);
   if (hasFragmentedDesign(parts)) {
     const rebuilt = await recoverWholeObjects(source, parts);
     if (rebuilt || parts[0].visibleDesignCutouts || parts[0].visibleDesignChecked) {

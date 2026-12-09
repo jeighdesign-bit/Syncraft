@@ -31,7 +31,7 @@ function matchesReference(reference, candidate, width, height, maxAverage, maxCh
 
 export async function restoreSavedComposition(store, projectId, job, source) {
   const { width, height } = await sharp(source).metadata();
-  for (const previous of store.list(projectId)) {
+  for (const previous of await store.list(projectId)) {
     const base = previous.objects[0];
     if (previous.id === job.id || previous.state !== 'ready' || previous.engine !== 'vela' ||
         !base?.originalLayout || base.sourceRegistered || base.recoveredFromSavedComposition || previous.objects.length < 2 ||
@@ -43,7 +43,7 @@ export async function restoreSavedComposition(store, projectId, job, source) {
     const scale = Math.min(1, comparisonEdge / Math.max(width, height), previous.width / width, previous.height / height);
     const previewWidth = Math.max(1, Math.round(width * scale)), previewHeight = Math.max(1, Math.round(height * scale));
     if (scale < 1 && Math.min(previewWidth, previewHeight) < 48) continue;
-    const [reference, priorSource] = await Promise.all([source, store.source(projectId, previous.id)]
+    const [reference, priorSource] = await Promise.all([source, await store.source(projectId, previous.id)]
       .map(image => comparisonRaster(image, previewWidth, previewHeight)));
     if (!matchesReference(reference, priorSource, previewWidth, previewHeight, 7, .004)) continue;
 
@@ -56,7 +56,7 @@ export async function restoreSavedComposition(store, projectId, job, source) {
     });
     if (bounds.reduce((sum, part) => sum + part.width * part.height, 0) > MAX_LAYER_PIXELS) continue;
 
-    const assets = store.assets(projectId, previous.id, scaleX > 1 || scaleY > 1);
+    const assets = await store.assets(projectId, previous.id, scaleX > 1 || scaleY > 1);
     if (assets.job.revision !== previous.revision) continue;
     const restored = [];
     for (const [index, part] of assets.parts.entries()) {

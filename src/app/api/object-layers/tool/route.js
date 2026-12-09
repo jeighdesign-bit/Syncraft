@@ -4,7 +4,7 @@ import { uploadToR2 } from '@/lib/cloudflare';
 import { enforceRateLimit } from '@/lib/rateLimit';
 import { createLogoState } from '@/lib/logoStudioServer';
 import { objectProject, errorResponse } from '@/lib/objectLayers/request';
-import { jobStore } from '@/lib/objectLayers/store.mjs';
+import { jobStore } from '@/lib/objectLayers/workspaceStore';
 import { BACKGROUND_DESIGN, layerError } from '@/lib/objectLayers/review.mjs';
 import { layerOutputDocument, renderToolSource } from '@/lib/objectLayers/photoshop.mjs';
 import { sheetOutputScale } from '@/lib/objectLayers/sheetOutput.mjs';
@@ -24,7 +24,7 @@ export async function POST(request) {
     const { project, user, params } = await objectProject(request);
     const key = params.get('tool'), target = params.get('target') || 'composition';
     if (!Object.hasOwn(tools, key)) throw layerError('Unknown artwork tool.', 400);
-    const store = jobStore(), job = store.get(project.id, params.get('job'));
+    const store = jobStore(project.id), job = await store.get(project.id, params.get('job'));
     if (job.state !== 'ready' || job.revision !== Number(params.get('revision'))) throw layerError('The artwork changed. Reopen the tool to use the latest edits.', 409);
     const row = job.review.find(row => String(row.ids[0]) === target);
     if (!row && target !== 'composition' && target !== BACKGROUND_DESIGN) throw layerError('Select an existing layer.');
@@ -41,7 +41,7 @@ export async function POST(request) {
     if (existing.error) throw existing.error;
     if (existing.data) return Response.json({ href });
     const scale = sheetOutputScale(job);
-    const assets = store.assets(project.id, job.id, scale > 1);
+    const assets = await store.assets(project.id, job.id, scale > 1);
     if (assets.job.revision !== job.revision) throw layerError('The selection changed. Open the tool again.', 409);
     const document = await layerOutputDocument(assets, scale);
     const png = await renderToolSource(document, target, scale);

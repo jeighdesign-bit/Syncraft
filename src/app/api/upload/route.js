@@ -15,7 +15,7 @@ export async function POST(request) {
 
     const { imageUrl, traceType, projectName } = await request.json();
     const separateArt = traceType === SEPARATE_ART_TOOL;
-    if (separateArt && !pilotEnabled) return NextResponse.json({ error: 'Separate Art is available in local development.' }, { status: 404 });
+    if (separateArt && !pilotEnabled) return NextResponse.json({ error: 'Separate Art is unavailable here.' }, { status: 404 });
     const unavailable = universalUnavailableResponse(traceType);
     if (unavailable) return unavailable;
 

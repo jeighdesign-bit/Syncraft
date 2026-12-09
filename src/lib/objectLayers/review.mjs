@@ -7,8 +7,8 @@ export const MAX_PIXELS = 4096 * 4096;
 export const MAX_LAYER_OFFSET = 0x3fff0000;
 export const PIPELINE_VERSION = 'object-masks-v1';
 
-// The API and the workspace both keep the pilot off in production builds.
-export const pilotEnabled = process.env.NODE_ENV === 'development';
+// The workspace and API share the same per-deployment rollout flag.
+export const pilotEnabled = process.env.NODE_ENV === 'development' || process.env.NEXT_PUBLIC_SEPARATE_ART_ENABLED === '1';
 export const SEPARATE_ART_TOOL = 'separate_art';
 
 export function needsFreshVelaSheet(job) {
