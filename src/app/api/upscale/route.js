@@ -5,6 +5,7 @@ import { chargeCreditsVerified, markCreditTransaction, recordProviderUsage, refu
 import { uploadToR2 } from "@/lib/cloudflare";
 import { CREDIT_COST } from "@/lib/pricing";
 import { enforceRateLimit } from "@/lib/rateLimit";
+import { ESRGAN_ENDPOINT, esrganUpscaleInput } from "@/lib/esrganUpscale.mjs";
 import {
   DEFAULT_MAX_UPSCALED_IMAGE_BYTES,
   fetchWithSSRFProtection,
@@ -80,10 +81,8 @@ export async function POST(request) {
       return NextResponse.json({ error: "Invalid or unauthorized image URL" }, { status: 400 });
     }
 
-    // Clarity's diffusion stage rejects very large requested outputs (for
-    // example a 1152x2048 source at 4x is almost 38 megapixels). Run its
-    // supported 2x enhancement, then finish the promised exact 4x dimensions
-    // locally with high-quality Lanczos resampling.
+    // Download a 2x provider result to limit transfer size, then finish
+    // the workspace's exact 4x dimensions with local Lanczos resampling.
     const sourceAsset = await fetchWithSSRFProtection(finalImageUrl, {
       allowedHosts: getAllowedStorageHosts(),
       maxBytes: DEFAULT_MAX_UPSCALED_IMAGE_BYTES,
@@ -181,20 +180,8 @@ export async function POST(request) {
     if (!process.env.FAL_KEY) throw new Error("FAL_KEY missing");
     const { fal } = await import("@fal-ai/client");
 
-    console.log("[API Upscale] Using fal-ai/clarity-upscaler for high-end upscale on:", finalImageUrl);
-
-    const result = await fal.subscribe("fal-ai/clarity-upscaler", {
-      input: {
-        image_url: finalImageUrl,
-        upscale_factor: 2,
-        // This endpoint only transforms an authenticated user's existing
-        // image. The provider safety checker can replace otherwise valid
-        // sports/artwork inputs with an all-black image while still returning
-        // a successful response.
-        enable_safety_checker: false,
-        resemblance: 0.8,
-        creativity: 0.2,
-      },
+    const result = await fal.subscribe(ESRGAN_ENDPOINT, {
+      input: esrganUpscaleInput(finalImageUrl, 2),
       logs: true,
       onQueueUpdate: (update) => {
         if (update.status === "IN_PROGRESS") {
@@ -208,7 +195,7 @@ export async function POST(request) {
       projectId,
       userId,
       provider: "fal",
-      endpoint: "fal-ai/clarity-upscaler",
+      endpoint: ESRGAN_ENDPOINT,
       providerRequestId: result?.requestId || null,
       isOwnerTest,
     });

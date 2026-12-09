@@ -1,14 +1,22 @@
 import { NextResponse } from 'next/server'
 // The client you created from the Server-Side Auth instructions
 import { createClient } from '@/utils/supabase/server'
-import { getSignInDestination } from '@/lib/authNavigation.mjs'
+import { canRetrySessionCheck, getSignInDestination } from '@/lib/authNavigation.mjs'
 
 function classifyExchangeError(error) {
   const message = String(error?.message || '').toLowerCase()
   if (message.includes('code verifier') || message.includes('pkce')) return 'pkce-verifier-missing'
   if (message.includes('expired') || message.includes('invalid grant')) return 'code-expired'
-  if (message.includes('fetch') || message.includes('network')) return 'auth-network-error'
+  if (canRetrySessionCheck(error) || message.includes('fetch') || message.includes('network')) return 'auth-network-error'
   return error?.code || 'exchange-failed'
+}
+
+function redirectToSignInError(destination, reason) {
+  const login = new URL('/', destination.origin)
+  login.searchParams.set('error', 'auth-failed')
+  login.searchParams.set('reason', reason)
+  login.searchParams.set('next', destination.pathname + destination.search + destination.hash)
+  return NextResponse.redirect(login)
 }
 
 export async function GET(request) {
@@ -46,7 +54,7 @@ export async function GET(request) {
       origin,
     })
     const reason = classifyExchangeError(error)
-    return NextResponse.redirect(`${origin}/?error=auth-failed&reason=${encodeURIComponent(reason)}`)
+    return redirectToSignInError(destination, reason)
   }
 
   if (providerError || providerErrorDescription) {
@@ -56,9 +64,9 @@ export async function GET(request) {
       origin,
     })
     const reason = providerError || 'provider-error'
-    return NextResponse.redirect(`${origin}/?error=auth-failed&reason=${encodeURIComponent(reason)}`)
+    return redirectToSignInError(destination, reason)
   }
 
   console.error('[Auth Callback] Missing authorization code:', { origin })
-  return NextResponse.redirect(`${origin}/?error=auth-failed&reason=missing-code`)
+  return redirectToSignInError(destination, 'missing-code')
 }

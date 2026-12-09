@@ -149,6 +149,8 @@
   gap: 12px;
   min-height: 36px;
   padding: 0 12px;
+  list-style: none;
+  cursor: pointer;
   border-radius: 9px;
   color: #e1e8d5;
   background: #292d23;
@@ -157,6 +159,20 @@
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: .1em;
+}
+
+.sectionButton::-webkit-details-marker { display: none; }
+.sectionButton:hover { background: #30362a; }
+.sectionButton:focus-visible { outline: 2px solid #c9b9ed; outline-offset: -2px; }
+.sectionChevron {
+  flex: none;
+  margin-inline-start: auto;
+  color: #bac5ad;
+  transform: rotate(-90deg);
+}
+.workspaceSection[open] > .sectionButton .sectionChevron { transform: rotate(0deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .sectionChevron { transition: transform 160ms ease; }
 }
 
 .featureButton:hover {
@@ -190,10 +206,10 @@
   color: #fff;
   background: #282c23;
 }
-.featureButton svg { color: #969e8b; width: 16px; height: 16px; }
-.featureButton:hover svg { color: #cedabd; }
+.featureButton > svg { flex: none; color: #969e8b; width: 16px; height: 16px; }
+.featureButton:hover > svg { color: #cedabd; }
 .newBadge {
-  margin-left: auto;
+  margin-inline-start: auto;
   padding: 3px 5px;
   border-radius: 4px;
   background: #303a24;
@@ -216,7 +232,7 @@
   background: transparent;
 }
 .unavailableBadge {
-  margin-left: auto;
+  margin-inline-start: auto;
   width: fit-content;
   padding: 3px 5px;
   border: 1px solid #474a40;

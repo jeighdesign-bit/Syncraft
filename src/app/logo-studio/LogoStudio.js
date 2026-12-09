@@ -51,7 +51,7 @@ const examplesByMode = { text: [
   { title: 'Build a simple mark', category: 'Minimalist', style: 'minimalist', prompt: 'Refine the sketch into simple balanced shapes while preserving its recognizable form.' },
   { title: 'Make it a badge', category: 'Badge', style: 'badge', prompt: 'Keep the sketched subject recognizable inside a balanced badge with clear spacing.' },
 ] };
-const displayOperation = { generate: 'Original', variations: 'Variation', edit: 'AI edit', removeBg: 'Transparent', vectorize: 'Vector SVG' };
+const displayOperation = { import: 'Imported artwork', generate: 'Original', variations: 'Variation', edit: 'AI edit', removeBg: 'Transparent', vectorize: 'Vector SVG' };
 const displayStatus = { starting: 'Starting', queued: 'In queue', running: 'Creating', saving: 'Saving', refunding: 'Returning credits', failed: 'Failed' };
 
 function StyleMark({ index = 0 }) {
@@ -203,12 +203,16 @@ export default function LogoStudio({ projectId: initialId = null, initialExample
         if (cancelled) return;
         acceptProject(data.project);
         if (!hadSavedDraft.current) {
-          const latest = [...data.project.jobs].reverse().find(job => ['generate', 'variations'].includes(job.operation));
+          const latest = [...data.project.jobs].reverse().find(job => ['generate', 'variations', 'import'].includes(job.operation));
           const creationContext = latest ? logoReviewContext(latest, data.project.jobs) : null;
           setGenerationOptions(creationContext?.generationOptions || {});
           setPromptEnhancement(logoPromptEnhancementFromDraft(creationContext?.promptEnhancement, latest?.prompt));
           setStyleReferenceMissing(Boolean(creationContext?.hasStyleReference));
           if (latest) { const selection = restoreLogoStyleSelection(latest); setMode(selection.mode); setStyle(selection.style); setStylesByMode(selection.stylesByMode); setSketchMode(latest.sketchMode === 'precise' ? 'precise' : 'smart'); setBrand(latest.brand || ''); setTagline(latest.tagline || ''); setPrompt(latest.prompt || ''); setPalette(latest.palette || []); setDesignSettingsByStyle({ [latest.style]: normalizeLogoDesignSettings(latest.designSettings, latest.style, { strict: false, mode: latest.mode }) }); }
+        }
+        if (window.location.hash === '#vectorize') {
+          const source = data.project.jobs.find(job => job.operation === 'import' && job.status === 'succeeded');
+          if (source) { setMode(source.mode); setSelectedId(source.id); }
         }
       })
         .catch(err => { if (!cancelled) setError(err.message); }).finally(() => { if (!cancelled) setProjectLoading(false); });
@@ -246,6 +250,11 @@ export default function LogoStudio({ projectId: initialId = null, initialExample
   const generationUnitCost = logoOperationCost('generate', mode);
   const generationCount = Math.max(1, Math.min(count, LOGO_BATCH_LIMIT));
   const selected = jobs.find(job => job.id === selectedId && job.status === 'succeeded' && (job.mode || 'text') === mode);
+  useEffect(() => {
+    if (selected?.operation === 'import' && window.location.hash === '#vectorize') {
+      document.getElementById('vectorize')?.focus();
+    }
+  }, [selected?.id, selected?.operation]);
   const variationSource = selected ? logoVariationSource(selected, jobs) : null;
   const variationStyle = selected && variationChoice?.sourceId === selected.id ? variationChoice.value : 'auto';
   const variationNeedsText = target => supportsLogoBrandOnly(target) ? !variationSource?.brand?.trim()
@@ -571,7 +580,7 @@ export default function LogoStudio({ projectId: initialId = null, initialExample
               </div>}
               </div>
               <button disabled={inputLocked || selected.operation === 'removeBg'} onClick={() => run('removeBg')}><Scissors size={15} /> Remove BG <small><CreditAmount amount={LOGO_COST.removeBg} unit="" /></small></button>
-              <button disabled={inputLocked || hasVectorExport} onClick={() => run('vectorize')}><Spline size={15} /> Vectorize <small><CreditAmount amount={LOGO_COST.vectorize} unit="" /></small></button>
+              <button id="vectorize" disabled={inputLocked || hasVectorExport} onClick={() => run('vectorize')}><Spline size={15} /> Vectorize <small><CreditAmount amount={LOGO_COST.vectorize} unit="" /></small></button>
               <DownloadMenu downloading={downloading} hasVector={hasVectorExport} onDownload={download} />
             </div>
           </> : <div className={`${styles.previewStage} ${styles.emptyStage}`}>

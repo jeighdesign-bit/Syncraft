@@ -1,6 +1,7 @@
 import { adminSupabase } from '@/lib/supabase';
 import { ownedLogoProject, refreshLogoJob } from '@/lib/logoStudioServer';
 import { LOGO_ACTIVE } from '@/lib/logoStudio.mjs';
+import { VECTORIZER_WORKSPACE } from '@/lib/recraftVectorizer.mjs';
 
 export const runtime = 'nodejs';
 export const maxDuration = 180;
@@ -11,7 +12,7 @@ export async function GET(request) {
   if (!process.env.CRON_SECRET || request.headers.get('authorization') !== `Bearer ${process.env.CRON_SECRET}`) return Response.json({ error: 'Unauthorized' }, { status: 401 });
   const started = Date.now();
   const { data, error } = await adminSupabase.from('projects').select('id,user_id')
-    .eq('canvas_data->>tool', 'logo_studio').eq('canvas_data->>activity', 'active')
+    .in('canvas_data->>tool', ['logo_studio', VECTORIZER_WORKSPACE]).eq('canvas_data->>activity', 'active')
     .gte('created_at', new Date(Date.now() - 3 * 86400_000).toISOString())
     .order('created_at', { ascending: true }).limit(20);
   if (error) return Response.json({ error: 'Could not load active logo jobs.' }, { status: 500 });

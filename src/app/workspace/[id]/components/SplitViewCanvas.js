@@ -54,6 +54,7 @@ const SplitViewCanvas = memo(function SplitViewCanvas({
   traceState,
   nodeErrors,
   leftControls,
+  vectorOnly = false,
   // Extend Design in-canvas editor. When extendMode is on, the output pane
   // becomes the drag-to-expand surface instead of the normal image view.
   extendMode = false,
@@ -65,6 +66,7 @@ const SplitViewCanvas = memo(function SplitViewCanvas({
   onUpscaleOutputInvalid,
 }) {
   const [activeTab, setActiveTab] = useState("generated");
+  const outputTab = vectorOnly ? "svg" : activeTab;
   const isUpscale = project?.trace_type === "upscale";
   const [zoomLevel, setZoomLevel] = useState(1);
   const leftScrollRef = useRef(null);
@@ -214,9 +216,10 @@ const SplitViewCanvas = memo(function SplitViewCanvas({
 
   const previewOriginal = canvasImageUrl(proxyOriginal);
   const previewGenerated = canvasImageUrl(proxyGenerated);
-  // The HD tab is the fidelity-inspection surface: render the saved upscale
+  // Artwork Preview is the fidelity-inspection surface: render the saved upscale
   // itself so zooming reveals its real pixels instead of a 1600px derivative.
   const fullResolutionUpscaled = canvasImageUrl(proxyUpscaled, { fullResolution: true });
+  const artworkPreview = fullResolutionUpscaled || previewGenerated;
   const zoomLayout = canvasZoomLayout(zoomLevel);
   const zoomScrollStyle = { position: 'relative', width: `${zoomLayout.scrollPercent}%`, height: `${zoomLayout.scrollPercent}%`, minWidth: '100%', minHeight: '100%' };
   const fitCanvas = () => {
@@ -276,9 +279,9 @@ const SplitViewCanvas = memo(function SplitViewCanvas({
 
   // Determine active URL
   let activeUrl = null;
-  if (activeTab === "generated") activeUrl = previewGenerated;
-  else if (activeTab === "upscaled") activeUrl = fullResolutionUpscaled;
-  else if (activeTab === "svg") activeUrl = proxySvg;
+  if (outputTab === "generated") activeUrl = previewGenerated;
+  else if (outputTab === "upscaled") activeUrl = artworkPreview;
+  else if (outputTab === "svg") activeUrl = proxySvg;
 
   // Extend operates on the flat extract — force that tab while editing.
   useEffect(() => {
@@ -328,7 +331,7 @@ const SplitViewCanvas = memo(function SplitViewCanvas({
               />
             )}
           </div>
-          <GenerationLoading />
+          <GenerationLoading label={vectorOnly ? "Vectorizing artwork" : undefined} />
         </div>
       );
     }
@@ -345,7 +348,7 @@ const SplitViewCanvas = memo(function SplitViewCanvas({
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#666', gap: '16px' }}>
           <Zap size={24} strokeWidth={1.5} style={{ color: '#444' }} />
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: '400', letterSpacing: '0.3px', color: '#666' }}>
-            Awaiting <span style={{ color: '#d4ff59', fontWeight: '500', opacity: 0.8 }}>{isUpscale ? "4K Upscale" : "Auto-Trace"}</span>
+            Awaiting <span style={{ color: '#d4ff59', fontWeight: '500', opacity: 0.8 }}>{vectorOnly ? "Vectorization" : isUpscale ? "4K Upscale" : "Auto-Trace"}</span>
           </div>
         </div>
       );
@@ -353,20 +356,21 @@ const SplitViewCanvas = memo(function SplitViewCanvas({
     return null;
   };
 
-  // Tab config
-  const tabs = isUpscale
+  // Extraction and upscale share one visible artwork tab while the pipeline
+  // and Extend mode keep using their existing source states.
+  const visibleTab = !isUpscale && outputTab === "generated" ? "upscaled" : outputTab;
+  const tabs = vectorOnly ? [{ id: "svg", label: "VECTOR PRO PREVIEW", hasContent: !!proxySvg }] : isUpscale
     ? [{ id: "generated", label: "4X SYNCRAFT UPSCALE", hasContent: !!project?.generated_image_url }]
     : [
-        { id: "generated", label: "1. FLAT EXTRACT", hasContent: !!project?.generated_image_url },
-        { id: "upscaled",  label: "2. SYNCRAFT UPSCALE",   hasContent: !!project?.upscaled_image_url },
-        { id: "svg",       label: "3. SYNCRAFT VECTOR", hasContent: !!project?.svg_url },
+        { id: "upscaled", label: "ARTWORK PREVIEW", hasContent: !!artworkPreview },
+        { id: "svg", label: "VECTOR PRO PREVIEW", hasContent: !!proxySvg },
       ];
 
   return (
     <div ref={containerRef} className="split-canvas" style={{ display: "flex", flexDirection: "column", height: "100%", width: "100%", backgroundColor: "#1a1a1a", position: "relative" }}>
 
       {/* ── Sub-toolbar: tool buttons LEFT, Tabs CENTER, zoom controls RIGHT ── */}
-      <div className="split-canvas-toolbar" style={{ display: "flex", alignItems: "center", padding: "0 16px", background: "#1a1a1a", borderBottom: "1px solid #2a2a2a", height: "48px", boxSizing: "border-box", flexShrink: 0, gap: "12px", justifyContent: "space-between" }}>
+      <div className="split-canvas-toolbar">
 
         {/* Left: tool buttons (only in idle) */}
         <div className="canvas-toolbar-side canvas-toolbar-side--left">
@@ -374,8 +378,8 @@ const SplitViewCanvas = memo(function SplitViewCanvas({
         </div>
 
         {/* Center: right-panel tab label (Segmented Control) */}
-        <WorkspaceTabs items={tabs} value={activeTab} disabled={extendMode} label="Output versions"
-          onChange={setActiveTab} />
+        <WorkspaceTabs items={tabs} value={visibleTab} disabled={extendMode} label="Output versions"
+          className={isUpscale ? undefined : "split-canvas-toolbar__preview-tabs"} onChange={setActiveTab} />
 
         {/* Right: zoom controls — replaced by an Extend-mode hint while editing */}
         <div className="canvas-toolbar-side canvas-toolbar-side--right">
@@ -453,7 +457,7 @@ const SplitViewCanvas = memo(function SplitViewCanvas({
             ) : activeUrl && traceState === "idle" ? (
               <div style={zoomScrollStyle}>
                 <div className="split-canvas-preview-frame" style={{ position: "absolute", inset: 0, width: "100%", height: "100%", padding: "24px", boxSizing: "border-box", display: "flex", justifyContent: "center", alignItems: "center" }}>
-                  {activeTab === "svg" ? (
+                  {outputTab === "svg" ? (
                     <SvgPreview
                       url={activeUrl}
                       contentScale={zoomLayout.contentScale}
@@ -484,7 +488,7 @@ const SplitViewCanvas = memo(function SplitViewCanvas({
                           // client-side sampling is only an early UI signal.
                         }
                       }}
-                      alt={activeTab === "upscaled" ? "HD" : "Output"}
+                      alt={isUpscale ? "Output" : "Artwork"}
                       style={rasterPreviewStyle}
                     />
                   )}

@@ -7,7 +7,8 @@ import { supabaseFetch } from '@/lib/supabaseFetch.mjs';
 export async function updateSession(request) {
   let response = NextResponse.next({ request });
   const path = request.nextUrl.pathname;
-  const sessionPage = path === '/' || ['/workspace', '/logo-studio', '/upscale', '/mobile', '/admin'].some(prefix => path === prefix || path.startsWith(`${prefix}/`));
+  // The public homepage checks the session in the browser after rendering.
+  const sessionPage = ['/workspace', '/logo-studio', '/upscale', '/mobile', '/admin'].some(prefix => path === prefix || path.startsWith(`${prefix}/`));
   if (!sessionPage || !request.cookies.getAll().some(cookie => /^sb-.*-auth-token(?:\.\d+)?$/.test(cookie.name))) return response;
 
   const supabase = createServerClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, {

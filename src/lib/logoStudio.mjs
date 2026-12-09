@@ -1,4 +1,5 @@
 import { CREDIT_COST } from './pricing.js';
+import { VECTORIZER_WORKSPACE } from './recraftVectorizer.mjs';
 import { normalizeLogoDesignSettings, logoDesignInstructions } from './logoDesignSettings.mjs';
 import { compileLogoVariation } from './logoVariations.mjs';
 import { STREETWEAR_STYLE, supportsLogoBrandOnly, isLogoStyleAvailable } from './logoStyleCapabilities.mjs';
@@ -276,6 +277,6 @@ export function logoJobTimedOut(job, now = Date.now()) {
 }
 
 export function logoStudioAssetUrls(canvasData) {
-  if (canvasData?.tool !== 'logo_studio') return [];
+  if (!['logo_studio', VECTORIZER_WORKSPACE].includes(canvasData?.tool)) return [];
   return [...new Set((canvasData.jobs || []).flatMap(job => [job.url, job.sourceUrl, job.styleReferenceUrl]).filter(url => typeof url === 'string' && url.startsWith('https://')))];
 }

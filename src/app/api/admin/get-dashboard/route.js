@@ -91,15 +91,30 @@ async function fetchActiveCreditsTotal() {
 
 export async function GET(request) {
   try {
-    const adminAuth = await authenticateAdminRequest(request, { allowLocalDevelopment: true });
+    const view = new URL(request.url).searchParams.get("view");
+    const pendingOnly = view === "pending-top-ups";
+    const adminAuth = await authenticateAdminRequest(request, { allowLocalDevelopment: !pendingOnly });
     if (!adminAuth.user) {
       return NextResponse.json({ error: adminAuth.error }, { status: adminAuth.status });
+    }
+
+    if (pendingOnly) {
+      const { data, error } = await adminSupabase
+        .from("payment_requests")
+        .select("id, email, plan, credits, amount, reference_number, proof_url, created_at, status")
+        .eq("status", "pending")
+        .order("created_at", { ascending: true });
+      if (error) {
+        console.error("[Admin] Pending top-ups query failed:", error.message);
+        return NextResponse.json({ error: "Failed to load pending top-ups." }, { status: 500 });
+      }
+      return NextResponse.json({ requests: data || [] });
     }
 
     // The Finance page only needs payment rows and the active-credit reserve.
     // Avoid its previous dependency on the much heavier admin dashboard load
     // (receipt signing, reviews, and per-user Auth lookups).
-    if (new URL(request.url).searchParams.get("view") === "finance") {
+    if (view === "finance") {
       const [manualResult, dodoResult, paymongoResult, polarResult, activeCreditsTotal] = await Promise.all([
         adminSupabase.from("payment_requests").select("*").order("created_at", { ascending: false }).limit(100),
         adminSupabase.from("dodo_payments").select("*").order("created_at", { ascending: false }).limit(100),

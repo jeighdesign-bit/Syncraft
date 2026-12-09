@@ -4,6 +4,7 @@ import { deleteFromR2 } from "@/lib/cloudflare";
 import { authenticateRequest, getProjectAccess, PROJECT_ACCESS } from "@/lib/projectAccess";
 import { LOGO_ACTIVE, logoStudioAssetUrls } from "@/lib/logoStudio.mjs";
 import { parseSupabaseProjectAssetUrl } from "@/lib/storageCleanup";
+import { VECTORIZER_WORKSPACE } from "@/lib/recraftVectorizer.mjs";
 
 export async function PATCH(request) {
   try {
@@ -55,8 +56,8 @@ export async function DELETE(request) {
       return NextResponse.json({ error: "Project not found or access denied" }, { status: 403 });
     }
 
-    if (project.canvas_data?.tool === 'logo_studio' && project.canvas_data.jobs?.some(job => LOGO_ACTIVE.includes(job.status))) {
-      return NextResponse.json({ error: 'Wait for active logo operations to finish before deleting this project.' }, { status: 409 });
+    if (['logo_studio', VECTORIZER_WORKSPACE].includes(project.canvas_data?.tool) && project.canvas_data.jobs?.some(job => LOGO_ACTIVE.includes(job.status))) {
+      return NextResponse.json({ error: 'Wait for active operations to finish before deleting this project.' }, { status: 409 });
     }
 
     // 2. Delete the record from Supabase database

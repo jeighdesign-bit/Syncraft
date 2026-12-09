@@ -3,6 +3,8 @@
 import { memo, useRef, useState } from "react";
 import { Download, Columns2, FolderDown, Loader2, X, ImageMinus, Eraser, Scissors, Expand, WandSparkles, ArrowUp } from "lucide-react";
 import Select from '@/components/Select';
+import AdobeAppIcon from '@/components/AdobeAppIcon';
+import ObjectLayersAction from './ObjectLayersAction';
 import ExtractionGenerationSettings from './ExtractionGenerationSettings';
 import { useExtractionModels } from '../hooks/useExtractionModels';
 import styles from './PropertiesPanel.module.css';
@@ -23,7 +25,6 @@ const EXTRACTION_MODELS = [
 // Shared spacing/type/color scale so every section in this panel reads as
 // one system instead of independently-tuned magic numbers.
 const COLOR = {
-  panelBg: "#181818",
   surface: "#1e1e1e",
   border: "#2a2a2a",
   inputBg: "#212121",
@@ -48,29 +49,6 @@ const eyebrowStyle = {
   opacity: 0.8,
   letterSpacing: "1px",
   textTransform: "uppercase",
-};
-
-const panelStyle = {
-  width: "280px",
-  background: COLOR.panelBg,
-  borderLeft: `1px solid ${COLOR.border}`,
-  display: "flex",
-  flexDirection: "column",
-  flexShrink: 0,
-  overflowY: "auto",
-  color: COLOR.text,
-};
-
-const headerStyle = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  height: "48px",
-  boxSizing: "border-box",
-  padding: `0 ${SPACE.lg}px`,
-  borderBottom: `1px solid ${COLOR.border}`,
-  background: COLOR.surface,
-  flexShrink: 0,
 };
 
 const sectionStyle = {
@@ -132,40 +110,13 @@ const noticeIconStyle = {
   fontSize: "10px"
 };
 
-function AdobeAppIcon({ app, active = true }) {
-  const isPhotoshop = app === "ps";
-  return (
-    <span
-      aria-hidden="true"
-      style={{
-        width: 18,
-        height: 18,
-        display: "inline-flex",
-        alignItems: "center",
-        justifyContent: "center",
-        flexShrink: 0,
-        borderRadius: 3,
-        border: "1px solid rgba(255,255,255,0.8)",
-        background: "#050505",
-        color: "#ffffff",
-        fontSize: 9,
-        lineHeight: 1,
-        fontWeight: 700,
-        letterSpacing: "-0.25px",
-        opacity: active ? 1 : 0.4,
-      }}
-    >
-      {isPhotoshop ? "Ps" : "Ai"}
-    </span>
-  );
-}
-
 /**
  * PropertiesPanel — Right sidebar.
  * Matches the "AI TRACE SETTINGS" design from the workspace screenshot.
  */
 const PropertiesPanel = memo(function PropertiesPanel({
   project,
+  separateArtCreditCost,
   traceState,
   isSavingCrop,
   cropSkipped = false,
@@ -207,7 +158,11 @@ const PropertiesPanel = memo(function PropertiesPanel({
   const [downloading, setDownloading] = useState(null);
   const [exportError, setExportError] = useState('');
   const generationBarRef = useRef(null);
-  const { option: localOpenAiOption, loading: loadingModels, error: modelError = false, retry: retryModels } = useExtractionModels(project, onGarmentProviderChange);
+  const { option: localOpenAiOption, loading, error, retry: retryModels } = useExtractionModels(project, onGarmentProviderChange);
+  const hasSvg = !!project?.svg_url;
+  const canRetryVector = !!project?.upscaled_image_url && !hasSvg;
+  const loadingModels = !canRetryVector && loading;
+  const modelError = !canRetryVector && !!error;
   const openAiTestSelected = localOpenAiOption?.enabled && garmentProvider === 'openai';
   const modelChoiceAvailable = localOpenAiOption?.enabled && supportsExtractionResolution(project);
   const selectedModel = EXTRACTION_MODELS.find(model => model.value === (openAiTestSelected ? 'openai' : 'nano-banana'));
@@ -228,8 +183,6 @@ const PropertiesPanel = memo(function PropertiesPanel({
   const editsLocked = readOnly || universalUnavailable;
   const editingAction = handler => (...args) => { if (!editsLocked) return handler?.(...args); };
   const referenceCategory = normalizeReferenceCategory(project?.canvas_data?.reference_category);
-  const hasSvg = !!project?.svg_url;
-  const canRetryVector = !!project?.upscaled_image_url && !hasSvg;
   const canResumeUpscale = canResumeTraceUpscale(project);
   // 'REFUNDED' is the sentinel a failed trace leaves in generated_image_url.
   const canExtend = !!project?.generated_image_url && project.generated_image_url !== "REFUNDED";
@@ -292,13 +245,7 @@ const PropertiesPanel = memo(function PropertiesPanel({
   </>;
 
   return (
-    <aside className="workspace-properties" style={panelStyle}>
-
-      {/* ── Header ─────────────────────────────────────────── */}
-      <div style={headerStyle}>
-        <span style={eyebrowStyle}>AI Trace Settings</span>
-      </div>
-
+    <div className="workspace-properties" style={{ display: "flex", flexDirection: "column", color: COLOR.text }}>
       {readOnly && (
         <div role="status" style={{ ...noticeStyle, margin: `${SPACE.md}px ${SPACE.lg}px 0`, borderColor: "rgba(212,255,89,0.22)" }}>
           <span style={{ ...noticeIconStyle, color: COLOR.accent }}>i</span>
@@ -364,26 +311,29 @@ const PropertiesPanel = memo(function PropertiesPanel({
       </div>
 
       {/* ── Actions ────────────────────────────────────────── */}
-      <div style={{ ...sectionStyle, flexShrink: 0 }}>
-        <span style={{ ...eyebrowStyle, display: "block", marginBottom: SPACE.md }}>Actions</span>
+      <div data-sidebar-tools style={{ ...sectionStyle, flexShrink: 0 }}>
+        <span data-sidebar-panel-only style={{ ...eyebrowStyle, display: "block", marginBottom: SPACE.md }}>Actions</span>
         <div className="workspace-tool-list" style={{ display: "flex", flexDirection: "column", gap: 0 }}>
+          <ObjectLayersAction project={project} creditCost={separateArtCreditCost} disabled={readOnly || isBusy || !project}
+            style={secondaryBtnStyle(!readOnly && !isBusy && !!project)} costClassName={styles.actionCost} />
           <button
             type="button"
             onClick={editingAction(onOpenAiEdit)}
             disabled={editsLocked || isBusy || !canExtend}
             style={secondaryBtnStyle(!editsLocked && !isBusy && canExtend)}
-            title={canExtend ? "Describe a change to your generated artwork" : "Generate artwork first to unlock AI Edit"}
+            title={canExtend ? "AI Edit: Describe a change to your generated artwork" : "Generate artwork first to unlock AI Edit"}
           >
-            <WandSparkles size={14} aria-hidden="true" /> AI Edit <span className="workspace-tool-new" style={{ marginLeft: 0 }}>NEW</span><CreditAmount className={styles.actionCost} amount={CREDIT_COST.artworkEdit} unit="" />
+            <WandSparkles size={14} aria-hidden="true" /><span data-sidebar-label>AI Edit</span><span className="workspace-tool-new" style={{ marginLeft: 0 }}>NEW</span><CreditAmount className={styles.actionCost} amount={CREDIT_COST.artworkEdit} unit="" />
           </button>
           <button
             onClick={editingAction(onOpenRemoveBg)}
             disabled={editsLocked || isBusy}
+            title="Remove BG"
             style={secondaryBtnStyle(!editsLocked && !isBusy)}
             onMouseOver={e => { if (!editsLocked && !isBusy) e.currentTarget.style.borderColor = "#484848"; }}
             onMouseOut={e => { if (!editsLocked && !isBusy) e.currentTarget.style.borderColor = COLOR.border; }}
           >
-            <ImageMinus size={14} /> Remove BG <CreditAmount className={styles.actionCost} amount={CREDIT_COST.removeBg} unit="" />
+            <ImageMinus size={14} aria-hidden="true" /><span data-sidebar-label>Remove BG</span><CreditAmount className={styles.actionCost} amount={CREDIT_COST.removeBg} unit="" />
           </button>
           {/* Extend operates on the flat extract rather than the original upload,
               so it only unlocks once Stage 1 has produced one. In extend mode this
@@ -396,9 +346,9 @@ const PropertiesPanel = memo(function PropertiesPanel({
               style={secondaryBtnStyle(!editsLocked && !isBusy && canExtend)}
               onMouseOver={e => { if (!editsLocked && !isBusy && canExtend) e.currentTarget.style.borderColor = "#484848"; }}
               onMouseOut={e => { if (!editsLocked && !isBusy && canExtend) e.currentTarget.style.borderColor = COLOR.border; }}
-              title={canExtend ? "Drag the canvas edges to add space, then generate" : "Run Syncraft first — Extend works on the flat extract"}
+              title={canExtend ? "Extend Design: Drag the canvas edges to add space, then generate" : "Generate artwork first to unlock Extend Design"}
             >
-              <Expand size={14} /> Extend Design <CreditAmount className={styles.actionCost} amount={CREDIT_COST.extend} unit="" />
+              <Expand size={14} aria-hidden="true" /><span data-sidebar-label>Extend Design</span><CreditAmount className={styles.actionCost} amount={CREDIT_COST.extend} unit="" />
             </button>
           ) : (
             <>
@@ -406,53 +356,57 @@ const PropertiesPanel = memo(function PropertiesPanel({
                 className="workspace-tool-primary"
                 onClick={editingAction(onProceedExtend)}
                 disabled={editsLocked || !extendCanProceed || extendProcessing}
+                title={extendProcessing ? "Extending design" : "Generate extended design"}
                 style={primaryExtendBtnStyle(!editsLocked && extendCanProceed && !extendProcessing)}
               >
                 {extendProcessing ? (
-                  <><Loader2 size={14} className="animate-spin" /> Extending…</>
+                  <><Loader2 size={14} className="animate-spin" aria-hidden="true" /><span data-sidebar-label>Extending…</span></>
                 ) : (
-                  <><Expand size={14} /> Extend Design <CreditAmount amount={CREDIT_COST.extend} unit="" /></>
+                  <><Expand size={14} aria-hidden="true" /><span data-sidebar-label>Extend Design</span><CreditAmount amount={CREDIT_COST.extend} unit="" /></>
                 )}
               </button>
               <button
                 onClick={onCancelExtend}
                 disabled={extendProcessing}
+                title="Cancel extension"
                 style={secondaryBtnStyle(!extendProcessing)}
                 onMouseOver={e => { if (!extendProcessing) e.currentTarget.style.borderColor = "#484848"; }}
                 onMouseOut={e => { if (!extendProcessing) e.currentTarget.style.borderColor = COLOR.border; }}
               >
-                <X size={14} /> Cancel
+                <X size={14} aria-hidden="true" /><span data-sidebar-label>Cancel</span>
               </button>
             </>
           )}
           <button
             onClick={editingAction(onOpenErase)}
             disabled={editsLocked || isBusy}
+            title="Erase Noise"
             style={secondaryBtnStyle(!editsLocked && !isBusy)}
             onMouseOver={e => { if (!editsLocked && !isBusy) e.currentTarget.style.borderColor = "#484848"; }}
             onMouseOut={e => { if (!editsLocked && !isBusy) e.currentTarget.style.borderColor = COLOR.border; }}
           >
-            <Eraser size={14} /> Erase Noise
+            <Eraser size={14} aria-hidden="true" /><span data-sidebar-label>Erase Noise</span>
           </button>
           <button
             onClick={editingAction(onOpenCrop)}
             disabled={editsLocked || isBusy}
+            title="Crop Region"
             style={secondaryBtnStyle(!editsLocked && !isBusy)}
             onMouseOver={e => { if (!editsLocked && !isBusy) e.currentTarget.style.borderColor = "#484848"; }}
             onMouseOut={e => { if (!editsLocked && !isBusy) e.currentTarget.style.borderColor = COLOR.border; }}
           >
-            <Scissors size={14} /> Crop Region
+            <Scissors size={14} aria-hidden="true" /><span data-sidebar-label>Crop Region</span>
           </button>
         </div>
       </div>
 
       {/* Run Syncraft and Compare intentionally share one workflow slot. Once
           an SVG exists, Compare replaces Run without becoming an export item. */}
-      <div style={{ ...sectionStyle, flexShrink: 0 }}>
+      <div data-sidebar-tools style={{ ...sectionStyle, flexShrink: 0 }}>
         {!hasSvg ? (
           <>
-            <div className={styles.generationBar} ref={generationBarRef}>
-              {showResolutionBar ? <div className={styles.resolutionPicker}>
+            <div className={styles.generationBar} data-sidebar-generation-bar ref={generationBarRef}>
+              {showResolutionBar ? <div className={styles.resolutionPicker} data-sidebar-panel-only>
                 {modelChoiceAvailable ? <ExtractionGenerationSettings models={extractionModels} selectedModel={selectedModel} configured={localOpenAiOption.configured}
                   resolution={extractionResolution} anchorRef={generationBarRef} disabled={editsLocked || isBusy}
                   onModelChange={onGarmentProviderChange} onResolutionChange={onExtractionResolutionChange}>{generationDetails}</ExtractionGenerationSettings> : (
@@ -461,9 +415,9 @@ const PropertiesPanel = memo(function PropertiesPanel({
                   onChange={event => { if (!editsLocked && !isBusy) onExtractionResolutionChange?.(event.target.value); }}>
                   {EXTRACTION_RESOLUTIONS.map(option => <option key={option.value} value={option.value}>{modelChoiceAvailable ? option.value : `${option.label} · ${option.value}`} - {extractionCredits(option.value, project?.trace_type)} credits</option>)}
                 </Select>)}
-              </div> : <div className={styles.generationDetails} data-disabled={editsLocked || isBusy}>{generationDetails}</div>}
+              </div> : <div className={styles.generationDetails} data-sidebar-panel-only data-disabled={editsLocked || isBusy}>{generationDetails}</div>}
               <button type="button" className={styles.generateButton}
-                onClick={runTrace} disabled={editsLocked || isBusy || modelError || (!isCropped && !noCredits)}
+                onClick={runTrace} disabled={editsLocked || isBusy || modelError || (!canRetryVector && !isCropped && !noCredits)}
                 aria-label={traceButtonLabel === 'Generate Now' ? `Generate now with ${generationName} at ${extractionResolution} for ${executionCost} credits` : traceButtonLabel}
                 title={traceButtonLabel === 'Generate Now' ? `${generationName} · ${executionCost} credits` : traceButtonLabel}
                 aria-busy={isBusy}>
@@ -472,7 +426,7 @@ const PropertiesPanel = memo(function PropertiesPanel({
                 </span>
               </button>
             </div>
-            {!isBusy && traceButtonLabel !== 'Generate Now' && <p className={styles.generationStatus} role="status">{traceButtonLabel}{modelError && <> · <button type="button" className={styles.modelRetry} onClick={retryModels}>Retry models</button></>}</p>}
+            {!isBusy && traceButtonLabel !== 'Generate Now' && <p className={styles.generationStatus} data-sidebar-panel-only role="status">{traceButtonLabel}{modelError && <> · <button type="button" className={styles.modelRetry} onClick={retryModels}>Retry models</button></>}</p>}
           </>
         ) : (
           <button
@@ -484,37 +438,44 @@ const PropertiesPanel = memo(function PropertiesPanel({
           >
             <span className={styles.compareLabel}>
               <Columns2 size={16} strokeWidth={1.7} aria-hidden="true" />
-              <span>Compare before &amp; after</span>
+              <span data-sidebar-label>Compare before &amp; after</span>
             </span>
           </button>
         )}
       </div>
 
       {/* ── Exportation ────────────────────────────────────────── */}
-      <div style={{ ...sectionStyle, flexShrink: 0, borderBottom: "none" }}>
-        <span style={{ ...eyebrowStyle, display: "block", marginBottom: SPACE.md }}>Exportation</span>
+      <div data-sidebar-tools style={{ ...sectionStyle, flexShrink: 0, borderBottom: "none" }}>
+        <span data-sidebar-panel-only style={{ ...eyebrowStyle, display: "block", marginBottom: SPACE.md }}>Exportation</span>
 
         <div className="workspace-tool-list" style={{ display: "flex", flexDirection: "column", gap: 0 }}>
           <button disabled={!svgActive} style={secondaryBtnStyle(svgActive)} onClick={() => handleDownloadClick('svg', onDownloadSvg)} title={hasSvg ? 'Download the saved vector' : 'Generate the Vector SVG first'}>
-            {downloading === 'svg' ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <AdobeAppIcon app="ai" active={svgActive} />} Export as SVG
+            {downloading === 'svg' ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <AdobeAppIcon app="ai" active={svgActive} />}
+            <span data-sidebar-label>Export as SVG</span>
           </button>
           <button disabled={!psdActive} style={secondaryBtnStyle(psdActive)} onClick={() => handleDownloadClick('psd', onDownloadPsd)} title={hasSvg ? 'Create a PSD with rasterized SVG layers' : 'Generate the Vector SVG first'}>
-            {downloading === 'psd' ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <AdobeAppIcon app="ps" active={psdActive} />} {downloading === 'psd' ? 'Preparing PSD…' : 'Export as PSD'}
+            {downloading === 'psd' ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <AdobeAppIcon app="ps" active={psdActive} />}
+            <span data-sidebar-label>{downloading === 'psd' ? 'Preparing PSD…' : 'Export as PSD'}</span>
           </button>
-          <button onClick={() => handleDownloadClick('raster', () => onDownloadRaster('png'))} disabled={!pngActive} style={secondaryBtnStyle(pngActive)}>
+          <button onClick={() => handleDownloadClick('raster', () => onDownloadRaster('png'))} disabled={!pngActive} style={secondaryBtnStyle(pngActive)} title="Export as PNG">
             {downloading === 'raster' ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Download size={14} aria-hidden="true" />}
-            {downloading === 'raster' ? 'Preparing PNG…' : 'Export as PNG'}
+            <span data-sidebar-label>{downloading === 'raster' ? 'Preparing PNG…' : 'Export as PNG'}</span>
           </button>
-          <button disabled={!pngActive} style={secondaryBtnStyle(pngActive)} onClick={() => handleDownloadClick('jpg', () => onDownloadRaster('jpg'))} title="JPEG uses a white background for transparent areas">
-            {downloading === 'jpg' ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Download size={14} aria-hidden="true" />} {downloading === 'jpg' ? 'Preparing JPEG…' : 'Export as JPEG'}
+          <button disabled={!pngActive} style={secondaryBtnStyle(pngActive)} onClick={() => handleDownloadClick('jpg', () => onDownloadRaster('jpg'))} title="Export as JPEG: Transparent areas use a white background">
+            {downloading === 'jpg' ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Download size={14} aria-hidden="true" />}
+            <span data-sidebar-label>{downloading === 'jpg' ? 'Preparing JPEG…' : 'Export as JPEG'}</span>
           </button>
-          <button type="button" disabled={!zipActive} onClick={() => handleDownloadClick('all', onDownloadAll)} style={secondaryBtnStyle(zipActive)}>
-            {downloading === 'all' ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <FolderDown size={14} aria-hidden="true" />} {downloading === 'all' ? 'Preparing ZIP…' : 'Download all files (ZIP)'}
+          <button type="button" disabled={!zipActive} onClick={() => handleDownloadClick('all', onDownloadAll)} style={secondaryBtnStyle(zipActive)} title="Download all files (ZIP)">
+            {downloading === 'all' ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <FolderDown size={14} aria-hidden="true" />}
+            <span data-sidebar-label>{downloading === 'all' ? 'Preparing ZIP…' : 'Download all files (ZIP)'}</span>
           </button>
-          {exportError && <p role="alert" style={{ color: COLOR.dangerText, fontSize: 12, margin: '8px 0 0' }}>{exportError}</p>}
+          {exportError && <p role="alert" data-sidebar-error title={exportError} style={{ color: COLOR.dangerText, fontSize: 12, margin: '8px 0 0' }}><span data-sidebar-label>{exportError}</span></p>}
+          {project?.adobePluginsAvailable && ['mockup', 'logo'].includes(project.trace_type) && (
+            <a href="/adobe-plugins" data-sidebar-panel-only style={{ margin: '8px 0', fontSize: 12 }}>Get the Photoshop plugin</a>
+          )}
         </div>
       </div>
-    </aside>
+    </div>
   );
 });
 

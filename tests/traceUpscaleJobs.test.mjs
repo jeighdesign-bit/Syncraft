@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import vm from 'node:vm';
 import { downloadUpscaleFile } from '../src/lib/upscaleDownload.mjs';
 import { optimizePngLosslessly } from '../src/lib/pngOptimization.mjs';
+import { ESRGAN_ENDPOINT, esrganUpscaleInput } from '../src/lib/esrganUpscale.mjs';
 import sharp from 'sharp';
 import * as resolutionPolicy from '../src/lib/extractionResolution.mjs';
 
@@ -17,7 +18,7 @@ async function harness(options = {}) {
     generated_image_url: options.resolution ? 'https://storage.test/projects/project-1/generated_flat_123.png' : 'https://storage.test/projects/project-1/flat.png',
     upscaled_image_url: null, svg_url: null,
   };
-  const rows = [], usage = [], queries = [];
+  const rows = [], usage = [], queries = [], submissions = [];
   const native4KBuffer = options.resolution === '4K' ? await sharp({ create: { width: options.sourceWidth || 4096, height: options.sourceHeight || 4096, channels: 3, background: '#7236a8' } }).png().toBuffer() : Buffer.from('native-source');
   const calls = { submit: 0, status: 0, result: 0, download: 0, upload: 0, nativeRead: 0, nativeResize: 0, charge: 0, refund: 0 };
   let queueStatus = options.queueStatus || 'IN_QUEUE';
@@ -81,6 +82,7 @@ async function harness(options = {}) {
     createHash, randomUUID, setTimeout, clearTimeout, structuredClone,
     console: { info() {}, warn() {}, error() {}, log() {} },
     process: { env: environment }, adminSupabase, downloadUpscaleFile, optimizePngLosslessly,
+    ESRGAN_ENDPOINT, esrganUpscaleInput,
     DEFAULT_MAX_UPSCALED_IMAGE_BYTES: 96 * 1024 * 1024, DEFAULT_MAX_IMAGE_BYTES: 15 * 1024 * 1024,
     getR2DownloadUrl: async url => {
       if (signingFailures > 0) { signingFailures--; throw new Error('signing unavailable'); }
@@ -104,6 +106,7 @@ async function harness(options = {}) {
       const method = (init.method || 'GET').toUpperCase();
       if (method === 'POST') {
         calls.submit++;
+        submissions.push({ url, input: JSON.parse(init.body) });
         if (submissionGate) await submissionGate;
         if (options.submitError) throw new TypeError('fetch failed');
         if (options.submitBodyError) {
@@ -123,7 +126,7 @@ async function harness(options = {}) {
     },
   });
   const service = vm.runInContext(`${source}\n({ startTraceUpscale, getTraceUpscaleStatus, saveTraceUpscale })`, context);
-  return { service, project, rows, usage, queries, calls,
+  return { service, project, rows, usage, queries, calls, submissions,
     snapshot: () => copy(project),
     status: value => { queueStatus = value; },
     configureKey: value => { environment.FAL_KEY = value; },
@@ -342,6 +345,10 @@ test('2K keeps ESRGAN and never enters the native 4K transfer path', async () =>
   const h = await harness({ resolution: '2K' });
   assert.equal((await h.start()).status, 'queued');
   assert.equal(h.calls.submit, 1);
+  assert.deepEqual(h.submissions, [{
+    url: 'https://queue.fal.run/fal-ai/esrgan',
+    input: { image_url: h.project.generated_image_url, scale: 4, model: 'RealESRGAN_x4plus', output_format: 'png' },
+  }]);
   assert.equal(h.calls.nativeRead, 0);
   assert.equal(h.project.upscaled_image_url, null);
 });

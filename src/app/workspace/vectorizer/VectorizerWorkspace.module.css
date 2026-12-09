@@ -1,0 +1,39 @@
+.projectName {
+  display: block;
+  padding: 4px 8px;
+  color: #ccc;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: .5px;
+}
+.section, .exportSection { padding: 16px; }
+.section { border-bottom: 1px solid #2a2a2a; }
+.heading {
+  display: block;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  opacity: .8;
+}
+.exportSection .heading { margin-bottom: 12px; }
+.exportButton {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  background: #1e1e1e;
+  color: #bbb;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .5px;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.exportButton:disabled { cursor: not-allowed; opacity: .45; }
+.error {
+  margin: 8px 0 0;
+  color: #ff9d9d;
+  font-size: 12px;
+}

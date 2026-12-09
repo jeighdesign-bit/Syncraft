@@ -50,8 +50,8 @@ test('rotated session cookies reach both the server page and the browser in the 
   assert.deepEqual(h.calls, ['verify']);
 });
 
-test('public guests, API bearer requests, assets, and OAuth callbacks do not trigger cookie refresh', async () => {
-  for (const config of [{ cookies: [] }, { path: '/api/trace-upscale' }, { path: '/api/auth/callback' }, { path: '/logo.svg' }]) {
+test('the public homepage with a session cookie, guests, APIs and assets skip server-side cookie refresh', async () => {
+  for (const config of [{ path: '/' }, { cookies: [] }, { path: '/api/trace-upscale' }, { path: '/api/auth/callback' }, { path: '/logo.svg' }]) {
     const h = harness(config);
     await h.run();
     assert.equal(h.calls.length, 0);

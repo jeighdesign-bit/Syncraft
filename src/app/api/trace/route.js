@@ -15,7 +15,7 @@ import { buildGarmentExtractionPrompt, buildGarmentExtractionSystemPrompt, resol
 import { uploadToR2 } from "@/lib/cloudflare";
 import { fetchStoredAsset } from "@/lib/storageDownload";
 import { startTraceUpscale, saveTraceUpscale } from "@/lib/traceUpscaleJobs";
-import { getProjectAccess, PROJECT_ACCESS } from "@/lib/projectAccess";
+import { authenticateRequest, getProjectAccess, PROJECT_ACCESS, scopedProjectOperation, updateProjectSource } from "@/lib/projectAccess";
 
 // Allow queued provider jobs and image transfers to finish before Vercel stops the run.
 export const runtime = 'nodejs';
@@ -37,15 +37,8 @@ export async function POST(request) {
   let sourceMetadata = null;
   try {
     // ─── Auth: verify caller identity server-side ─────────────────────────────
-    const authHeader = request.headers.get('authorization');
-    if (!authHeader) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-    const token = authHeader.replace('Bearer ', '').trim();
-    const { data: { user }, error: authError } = await adminSupabase.auth.getUser(token);
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized: invalid session' }, { status: 401 });
-    }
+    const { user } = await authenticateRequest(request);
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     userId = user.id;
 
     const rateLimit = await enforceRateLimit({
@@ -167,6 +160,7 @@ export async function POST(request) {
     if (step === 1) {
       try {
         const charge = await chargeCreditsVerified({
+          idempotencyKey: scopedProjectOperation(request),
           userId: user.id,
           projectId,
           feature: "garment_logo_extract",
@@ -403,7 +397,7 @@ export async function POST(request) {
         const extension = generatedMimeType === "image/jpeg" ? "jpg" : "png";
         const fileName = `projects/${projectId}/generated_flat_${Date.now()}.${extension}`;
         const fileUrl = await uploadToR2(generatedImageBuffer, fileName, generatedMimeType);
-        const { error: saveError } = await adminSupabase
+        const save = adminSupabase
           .from("projects")
           .update({
             generated_image_url: fileUrl,
@@ -415,6 +409,7 @@ export async function POST(request) {
             zip_generated_at: null,
           })
           .eq("id", projectId);
+        const { error: saveError } = await updateProjectSource(request, save, project);
         if (saveError) throw new Error(`Could not save flat extract: ${saveError.message}`);
 
         console.log(`[API Step 1] Saved ${selectedResolution} extract directly to storage.`);
@@ -501,7 +496,7 @@ export async function POST(request) {
         });
         refundIssued = refund.refunded;
         if (refundIssued && refund.balanceAfter != null) balanceAfter = refund.balanceAfter;
-        if (refundIssued) {
+        if (refundIssued && !scopedProjectOperation(request)) {
           await adminSupabase
             .from('projects')
             .update({

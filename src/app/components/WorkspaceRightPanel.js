@@ -2,11 +2,12 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, PanelRightClose, PanelRightOpen, X } from "lucide-react";
+import { ArrowUpRight, PanelRightOpen, X } from "lucide-react";
 import { LOGO_STUDIO_EXAMPLES } from "@/lib/logoStudioExamples.mjs";
 import { LOGO_STYLES } from "@/lib/logoStudio.mjs";
 import styles from "./WorkspaceRightPanel.module.css";
 import ResponsivePanel from "@/components/ResponsivePanel";
+import SidebarToggle from "@/components/SidebarToggle";
 
 function DesignPreview({ title, children, onClose, wide = false }) {
   const dialog = useRef(null);
@@ -61,16 +62,9 @@ export default function WorkspaceRightPanel() {
     <ResponsivePanel label="Featured" icon={PanelRightOpen} side="right">{({ compact }) => <aside className={`${styles.panel} ${expanded || compact ? styles.expanded : styles.collapsed}`} data-expanded={expanded || compact} aria-label="Workspace side panel">
       <div className={styles.header}>
         {(expanded || compact) && <div className={styles.heading}><span className={styles.title}>Featured Designs</span><p className={styles.subtitle}>Sample designs made with Syncraft.</p></div>}
-        {!compact && <button
-          type="button"
-          className={styles.toggle}
-          onClick={() => setExpanded((current) => !current)}
-          aria-label={expanded ? "Minimize side panel" : "Maximize side panel"}
-          aria-expanded={expanded}
-          aria-controls={panelId}
-        >
-          {expanded ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
-        </button>}
+        {!compact && <SidebarToggle className={styles.toggle} expanded={expanded} controls={panelId}
+          label={expanded ? "Minimize side panel" : "Maximize side panel"}
+          onClick={() => setExpanded(current => !current)} />}
       </div>
       <div id={panelId} className={styles.content} hidden={!expanded && !compact} role="region" aria-labelledby={`${panelId}-logos-heading`} tabIndex={0}>
         <div className={styles.tabs}>

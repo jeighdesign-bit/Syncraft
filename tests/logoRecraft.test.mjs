@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { recraftLogoPlan, recraftResult } from '../src/lib/logoRecraft.mjs';
+import { RECRAFT_VECTORIZER_PRO } from '../src/lib/recraftVectorizer.mjs';
 import { nanoLogoPlan } from '../src/lib/logoFal.mjs';
 import { generateRecraftLogo, validateLogoSvg } from '../src/lib/logoRecraftServer.js';
 import { LOGO_STYLES, validateLogoOperation, logoReplacementText } from '../src/lib/logoStudio.mjs';
@@ -87,9 +88,10 @@ test('actual V4.1 adapter prepares user inspiration as the sole native style sou
   } finally { if (previous === undefined) delete process.env.RECRAFT_API_TOKEN; else process.env.RECRAFT_API_TOKEN = previous; }
 });
 
-test('Recraft tools retain native SVG backgrounds and vectorize raster images at the utility rate', () => {
+test('Recraft tools retain native SVG backgrounds and use the standard vectorizer for raster tracing', () => {
   const vector = recraftLogoPlan({ operation: 'vectorize' }, { image: 'png' });
   assert.equal(vector.endpoint, 'images/vectorize'); assert.equal(vector.format, 'svg'); assert.equal(vector.cost, 0.01);
+  assert.deepEqual(vector.body, { image_url: 'png', version: 'v1' });
   assert.equal(recraftLogoPlan({ operation: 'removeBg', sourceFormat: 'svg' }, { image: 'svg' }).format, 'svg');
   assert.equal(recraftLogoPlan({ operation: 'removeBg', sourceFormat: 'png' }, { image: 'png' }).format, 'png');
 
@@ -98,7 +100,31 @@ test('Recraft utility responses retain image IDs and actual costs; empty results
   const plan = recraftLogoPlan({ operation: 'vectorize' }, { image: 'png' });
   const output = recraftResult({ image: { url: 'https://img.recraft.ai/logo.svg', image_id: 'output-id' }, credits: 10 }, plan);
   assert.equal(output.cost, 0.01); assert.equal(output.providerRequestId, 'output-id');
+  assert.equal(output.model, 'v1');
   assert.throws(() => recraftResult({}, plan), /no image/);
+});
+test('dedicated Vectorizer Pro submits the original raster bytes and preserves transparency', async () => {
+  const image = await sharp({ create: { width: 300, height: 480, channels: 4, background: '#8040c080' } }).png().toBuffer();
+  const previous = process.env.RECRAFT_API_TOKEN;
+  process.env.RECRAFT_API_TOKEN = 'test-only';
+  try {
+    const result = await generateRecraftLogo({ operation: 'vectorize' }, image, 'png', {
+      vectorizer: RECRAFT_VECTORIZER_PRO,
+      request: async (url, init) => {
+        assert.equal(url, 'https://external.api.recraft.ai/v1/images/vectorize');
+        const body = JSON.parse(init.body);
+        assert.equal(body.version, 'v1_pro');
+        assert.equal(body.image_url, 'data:image/png;base64,' + image.toString('base64'));
+        return Response.json({ credits: 40, image: { url: 'https://img.recraft.ai/result.svg' } });
+      },
+    });
+    assert.equal(result.model, 'v1_pro');
+    assert.equal(result.format, 'svg');
+    assert.equal(result.cost, 0.04);
+  } finally {
+    if (previous === undefined) delete process.env.RECRAFT_API_TOKEN;
+    else process.env.RECRAFT_API_TOKEN = previous;
+  }
 });
 test('unsafe SVG is rejected before source rasterization', () => {
   validateLogoSvg(svg);

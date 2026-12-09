@@ -22,7 +22,7 @@ test('live release verification reports the deployed commit and actual model/pri
     const response = GET(); const body = await response.json();
     assert.equal(body.commit, env.VERCEL_GIT_COMMIT_SHA || env.SYNCRAFT_RELEASE_COMMIT || null);
     assert.equal(body.branch, env.VERCEL_GIT_COMMIT_REF || null);
-    assert.equal(body.release, 'extraction-tiers-credits-community-legal-2026-11-14');
+    assert.equal(body.release, 'workspace-vectorizer-vela-2026-12-09');
     assert.deepEqual(body.extraction.tiers, JSON.parse(JSON.stringify(EXTRACTION_RESOLUTIONS)));
     assert.equal(body.extraction.native4KSkipsUpscale, true);
     assert.deepEqual(body.workspaceActionCredits, {aiEdit: 4, removeBg: 2, extendDesign: 6});

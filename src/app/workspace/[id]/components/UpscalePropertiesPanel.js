@@ -1,13 +1,13 @@
 "use client";
 
 import CreditAmount from '@/components/CreditAmount';
+import ObjectLayersAction from './ObjectLayersAction';
 import { memo, useEffect, useState } from "react";
 import { Download, Info, Loader2, Monitor, ShieldCheck, Wand2 } from "lucide-react";
 import { CREDIT_COST } from "@/lib/pricing";
 import GenerateButton from "@/components/GenerateButton";
 
 const colors = {
-  panel: "#181818",
   surface: "#1e1e1e",
   border: "#2a2a2a",
   text: "#e2e2e2",
@@ -61,6 +61,7 @@ const UpscalePropertiesPanel = memo(function UpscalePropertiesPanel({
   const hasResult = !!project?.generated_image_url && !legacyResult;
   const busy = status === "processing";
   const noCredits = userCredits !== null && userCredits < CREDIT_COST.upscale;
+  const generateLabel = busy ? "Generating…" : legacyResult ? "Restore Result (Free)" : noCredits ? "Buy More Credits" : "Generate Now";
 
   useEffect(() => {
     if (!busy) {
@@ -86,11 +87,7 @@ const UpscalePropertiesPanel = memo(function UpscalePropertiesPanel({
   };
 
   return (
-    <aside className="workspace-properties" style={{ width: "280px", background: colors.panel, borderLeft: `1px solid ${colors.border}`, display: "flex", flexDirection: "column", flexShrink: 0, overflowY: "auto", color: colors.text }}>
-      <div style={{ padding: "14px 16px", borderBottom: `1px solid ${colors.border}`, background: colors.surface }}>
-        <span style={{ fontSize: "11px", fontWeight: 700, letterSpacing: "1px", textTransform: "uppercase" }}>AI Upscale Settings</span>
-      </div>
-
+    <div className="workspace-properties" style={{ display: "flex", flexDirection: "column", color: colors.text }}>
       {readOnly && (
         <div role="status" style={{ margin: "12px 16px 0", padding: "11px 12px", color: "#aaa", background: "rgba(255,255,255,0.025)", border: "1px solid rgba(212,255,89,0.22)", borderRadius: "8px", fontSize: "11px", lineHeight: 1.5 }}>
           View-only access. Editing tools and exports are locked.
@@ -135,25 +132,27 @@ const UpscalePropertiesPanel = memo(function UpscalePropertiesPanel({
         )}
       </div>
 
-      <div style={{ padding: "16px", borderBottom: `1px solid ${colors.border}` }}>
-        <span style={{ display: "block", marginBottom: "12px", color: colors.muted, fontSize: "10px", fontWeight: 700, letterSpacing: "1px", textTransform: "uppercase" }}>Actions</span>
+      <div data-sidebar-tools style={{ padding: "16px", borderBottom: `1px solid ${colors.border}` }}>
+        <span data-sidebar-panel-only style={{ display: "block", marginBottom: "12px", color: colors.muted, fontSize: "10px", fontWeight: 700, letterSpacing: "1px", textTransform: "uppercase" }}>Actions</span>
         <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
           {!hasResult && (
             <GenerateButton
               disabled={readOnly || busy}
+              title={generateLabel}
               onClick={!legacyResult && noCredits ? onOpenTopUp : onGenerate}
               detail={!busy && !legacyResult && !noCredits ? <CreditAmount amount={CREDIT_COST.upscale} /> : undefined}
             >
-              {busy ? <Loader2 size={15} className="animate-spin" /> : <Wand2 size={15} />}
-              {busy ? "Generating…" : legacyResult ? "Restore Result (Free)" : noCredits ? "Buy More Credits" : "Generate Now"}
+              {busy ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Wand2 size={15} aria-hidden="true" />}
+              <span data-sidebar-label>{generateLabel}</span>
             </GenerateButton>
           )}
-          <button type="button" disabled={readOnly || !hasResult || downloading} onClick={handleDownload} style={buttonStyle(!readOnly && hasResult && !downloading)}>
-            {downloading ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
-            Download PNG
+          <button type="button" disabled={readOnly || !hasResult || downloading} onClick={handleDownload} style={buttonStyle(!readOnly && hasResult && !downloading)} title="Download PNG">
+            {downloading ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Download size={15} aria-hidden="true" />}
+            <span data-sidebar-label>Download PNG</span>
           </button>
-          <button type="button" disabled={!hasResult} onClick={onCompare} style={buttonStyle(hasResult)}>
-            <Monitor size={15} /> Before / After
+          <ObjectLayersAction project={project} disabled={readOnly || busy || !project} style={buttonStyle(!readOnly && !busy && !!project)} />
+          <button type="button" disabled={!hasResult} onClick={onCompare} style={buttonStyle(hasResult)} title="Before / After">
+            <Monitor size={15} aria-hidden="true" /><span data-sidebar-label>Before / After</span>
           </button>
         </div>
       </div>
@@ -162,7 +161,7 @@ const UpscalePropertiesPanel = memo(function UpscalePropertiesPanel({
         <ShieldCheck size={14} color={colors.accent} style={{ flexShrink: 0, marginTop: "1px" }} />
         <span>Uploaded and generated project assets follow Syncraft’s 3-day privacy lifecycle.</span>
       </div>
-    </aside>
+    </div>
   );
 });
 

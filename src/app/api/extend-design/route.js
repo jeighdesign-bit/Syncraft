@@ -7,7 +7,7 @@ import { DEFAULT_MAX_IMAGE_BYTES, DEFAULT_MAX_UPSCALED_IMAGE_BYTES, fetchWithSSR
 import { ANCHORS, BLEED_PERCENTS, RATIO_VALUES, SEED_MODES, evaluateExtend, evaluateExtendIntent } from "@/lib/aspectRatio";
 import { CREDIT_COST } from "@/lib/pricing";
 import { buildExtendPrompt } from "@/lib/prompts";
-import { getProjectAccess, PROJECT_ACCESS } from "@/lib/projectAccess";
+import { authenticateRequest, getProjectAccess, PROJECT_ACCESS, scopedProjectOperation, updateProjectSource } from "@/lib/projectAccess";
 import { universalUnavailableResponse } from "@/lib/universalAvailability.mjs";
 import { fal } from "@fal-ai/client";
 
@@ -242,15 +242,8 @@ export async function POST(request) {
 
   try {
     // ─── Auth: verify caller identity server-side ─────────────────────────────
-    const authHeader = request.headers.get('authorization');
-    if (!authHeader) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-    const token = authHeader.replace('Bearer ', '').trim();
-    const { data: { user }, error: authError } = await adminSupabase.auth.getUser(token);
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized: invalid session' }, { status: 401 });
-    }
+    const { user } = await authenticateRequest(request);
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     userId = user.id;
 
     const rateLimit = await enforceRateLimit({
@@ -361,6 +354,7 @@ export async function POST(request) {
     // ============================================================
     try {
       const charge = await chargeCreditsVerified({
+        idempotencyKey: scopedProjectOperation(request),
         userId: user.id,
         projectId,
         feature: "extend_design",
@@ -597,7 +591,7 @@ export async function POST(request) {
     // Extend replaces the flat extract and invalidates only what comes after it.
     // original_image_url is deliberately untouched — unlike crop / erase /
     // remove-bg, which all reset the pipeline from the original upload down.
-    const { error: updateError } = await adminSupabase
+    const save = adminSupabase
       .from('projects')
       .update({
         generated_image_url: finalUrl,
@@ -609,6 +603,7 @@ export async function POST(request) {
       })
       .eq('id', projectId);
 
+    const { error: updateError } = await updateProjectSource(request, save, project);
     if (updateError) {
       throw new Error("Failed to update project with the extended image");
     }

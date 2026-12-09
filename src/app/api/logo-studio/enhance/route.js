@@ -5,6 +5,7 @@ import { accessibleLogoProject } from '@/lib/logoStudioServer';
 import { UUID } from '@/lib/logoStudio.mjs';
 import { enhanceLogoPrompt } from '@/lib/logoPromptEnhancerServer';
 import { normalizeLogoEnhancerInput } from '@/lib/logoPromptEnhancer.mjs';
+import { VECTORIZER_WORKSPACE } from '@/lib/recraftVectorizer.mjs';
 
 export const runtime = 'nodejs';
 export const maxDuration = 45;
@@ -19,7 +20,10 @@ export async function POST(request) {
       || (body.projectId != null && (typeof body.projectId !== 'string' || !UUID.test(body.projectId)))) throw new Error('Invalid enhancement request.');
     if (body.previousSuggestion !== undefined && (typeof body.previousSuggestion !== 'string' || body.previousSuggestion.length > 1200)) throw new Error('Please shorten the previous suggestion.');
     normalizeLogoEnhancerInput(body);
-    if (body.projectId) await accessibleLogoProject(user.id, body.projectId, PROJECT_ACCESS.EDIT);
+    if (body.projectId) {
+      const { project } = await accessibleLogoProject(user.id, body.projectId, PROJECT_ACCESS.EDIT);
+      if (project.canvas_data.tool === VECTORIZER_WORKSPACE) throw new Error('This workspace only vectorizes uploaded artwork.');
+    }
     for (const limit of [
       { namespace: 'logo-enhance-minute', max: 10, window: '60 s', windowMs: 60_000 },
       { namespace: 'logo-enhance-day', max: 200, window: '1 d', windowMs: 86400_000 },

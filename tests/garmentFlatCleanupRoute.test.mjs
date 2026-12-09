@@ -1,3 +1,4 @@
+import { projectRequestStubs } from './helpers/projectRequest.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
@@ -42,6 +43,7 @@ async function harness({ enabled = false, garmentMode = 'PRESERVE_LOGOS', traceT
     snapToAllowedAspectRatio, buildGarmentExtractionInput, garmentExtractionMode, shouldSaveGarmentExtractionServerSide,
     ARTWORK_GENERATION_MODEL, buildArtworkGenerationInput, buildGarmentExtractionPrompt, buildGarmentExtractionSystemPrompt, resolveGarmentPromptMode, buildLogoExtractionPrompt,
   });
+  Object.assign(context, projectRequestStubs(context.adminSupabase));
   const post = vm.runInContext(`${source}\nPOST`, context);
   const response = await post(new Request('https://app.test/api/trace', { method: 'POST', headers: { authorization: 'Bearer session', 'content-type': 'application/json' }, body: JSON.stringify({ projectId: 'project', step: 1, ...(resolution !== undefined ? { resolution } : {}), ...bodyExtras }) }));
   return { calls, raw, status: response.status, body: await response.json() };

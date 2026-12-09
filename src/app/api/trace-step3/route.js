@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { Agent, fetch as fetchRecraft, FormData } from 'undici';
 import { uploadToR2 } from '@/lib/cloudflare';
 import { adminSupabase } from '@/lib/supabase';
 import { findLatestProjectCharge, recordProviderUsage } from '@/lib/creditLedger';
@@ -14,11 +15,25 @@ import {
   validateUrlForSSRF,
   isTransientFetchError,
 } from '@/lib/ssrf';
-import { getProjectAccess, PROJECT_ACCESS } from '@/lib/projectAccess';
+import { authenticateRequest, getProjectAccess, PROJECT_ACCESS } from '@/lib/projectAccess';
+import { RECRAFT_VECTORIZER } from '@/lib/recraftVectorizer.mjs';
 import { universalUnavailableResponse } from '@/lib/universalAvailability.mjs';
 
 export const runtime = 'nodejs';
 export const maxDuration = 300;
+
+// Give a slow TCP/TLS handshake time to finish within the per-attempt deadline.
+const recraftDispatcher = new Agent({ connectTimeout: 25_000, autoSelectFamily: true });
+
+// Only retry a failed POST automatically when the connection never opened.
+// A socket reset or a response-body failure can follow a billable request.
+function failedToConnect(cause) {
+  if (Array.isArray(cause?.errors)) {
+    return cause.errors.length > 0 && cause.errors.every(failedToConnect);
+  }
+  return ['UND_ERR_CONNECT_TIMEOUT', 'EAI_AGAIN'].includes(cause?.code)
+    || (cause?.syscall === 'connect' && ['ETIMEDOUT', 'ECONNREFUSED', 'ENETUNREACH', 'EHOSTUNREACH'].includes(cause.code));
+}
 
 export async function POST(request) {
   let projectId;
@@ -32,22 +47,12 @@ export async function POST(request) {
   const setStage = (value) => {
     signal.throwIfAborted();
     stage = value;
-    console.info('[Trace Step 3]', { projectId, stage, elapsedMs: Date.now() - startedAt });
+    console.info('[Trace Step 3]', JSON.stringify({ projectId, stage, elapsedMs: Date.now() - startedAt }));
   };
   try {
     // ─── Auth: verify the caller owns the project ─────────────────────────────
-    const authHeader = request.headers.get('authorization');
-    if (!authHeader) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-    const token = authHeader.replace('Bearer ', '').trim();
-    const {
-      data: { user },
-      error: authError,
-    } = await adminSupabase.auth.getUser(token);
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized: invalid session' }, { status: 401 });
-    }
+    const { user } = await authenticateRequest(request);
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     userId = user.id;
 
     const rateLimit = await enforceRateLimit({
@@ -112,18 +117,19 @@ export async function POST(request) {
     }
 
     // Persisted provider receipts let a retry finish downloading/saving an SVG
-    // without buying another vectorization. Match both source and color limit.
+    // without buying another vectorization. Match source, color limit, and version.
     setStage('recover-provider-result');
     const { data: receipt, error: receiptError } = await adminSupabase
       .from('provider_usage_logs')
       .select('metadata')
       .eq('project_id', projectId)
       .eq('provider', 'recraft')
-      .eq('endpoint', 'images/vectorize')
+      .eq('endpoint', RECRAFT_VECTORIZER.endpoint)
       .eq('request_status', 'succeeded')
       .contains('metadata', {
         source_image_url: project.upscaled_image_url,
         colors: String(colors),
+        vectorizer_version: RECRAFT_VECTORIZER.version,
       })
       .gte('created_at', new Date(Date.now() - 60 * 60_000).toISOString())
       .order('created_at', { ascending: false })
@@ -233,40 +239,47 @@ export async function POST(request) {
         const timeoutMs = Math.min(105_000, deadline - Date.now() - 70_000);
         if (timeoutMs < 10_000)
           throw new DOMException('Vectorization time budget exhausted', 'TimeoutError');
+        let providerResponse;
         try {
           const vectorizeFormData = new FormData();
           vectorizeFormData.append(
-            'image',
+            'file',
             new Blob([compressedBuffer], { type: 'image/png' }),
             'image.png',
           );
-          const recraftVectorRes = await fetch(
-            'https://external.api.recraft.ai/v1/images/vectorize',
+          vectorizeFormData.append('version', RECRAFT_VECTORIZER.version);
+          providerResponse = await fetchRecraft(
+            `https://external.api.recraft.ai/v1/${RECRAFT_VECTORIZER.endpoint}`,
             {
               method: 'POST',
+              dispatcher: recraftDispatcher,
+              redirect: 'error',
               headers: { Authorization: `Bearer ${token}` },
               body: vectorizeFormData,
               signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
             },
           );
-          if (!recraftVectorRes.ok) {
-            await recraftVectorRes.body?.cancel();
-            const error = new Error(`Vectorization provider returned ${recraftVectorRes.status}`);
-            error.status = recraftVectorRes.status;
+          if (!providerResponse.ok) {
+            await providerResponse.body?.cancel();
+            const error = new Error(`Vectorization provider returned ${providerResponse.status}`);
+            error.status = providerResponse.status;
             throw error;
           }
           // Read the body inside the attempt so interrupted JSON is handled too.
-          vectorData = await recraftVectorRes.json();
+          vectorData = await providerResponse.json();
           if (!vectorData?.image?.url)
             throw new Error('Vectorization provider returned no SVG URL');
-          providerRequestId = vectorData.id || recraftVectorRes.headers.get('x-request-id') || null;
+          providerRequestId = vectorData.image.image_id || vectorData.id || providerResponse.headers.get('x-request-id') || null;
           break;
         } catch (error) {
           signal.throwIfAborted();
-          // A lost response may already have been billed. Only retry an explicit
-          // temporary HTTP rejection; users can retry an ambiguous failure free.
-          if (attempt === 2 || ![429, 500, 502, 503, 504].includes(error.status)) throw error;
-          console.warn('[Step 3] Temporary provider rejection:', { attempt, status: error.status });
+          const retryable = providerResponse
+            ? [429, 500, 502, 503, 504].includes(providerResponse.status)
+            : failedToConnect(error.cause ?? error);
+          if (attempt === 2 || !retryable) throw error;
+          console.warn('[Step 3] Retrying vectorization', JSON.stringify({
+            attempt, status: providerResponse?.status, cause: error.cause?.code ?? error.code,
+          }));
           await new Promise((resolve) => setTimeout(resolve, 1200));
         }
       }
@@ -278,14 +291,15 @@ export async function POST(request) {
         projectId,
         userId,
         provider: 'recraft',
-        endpoint: 'images/vectorize',
+        endpoint: RECRAFT_VECTORIZER.endpoint,
         providerRequestId,
         requestStatus: 'succeeded',
-        estimatedCostUsd: 0.01,
+        estimatedCostUsd: RECRAFT_VECTORIZER.costUsd,
         isOwnerTest: charge?.isOwnerTest === true,
         metadata: {
           source_image_url: project.upscaled_image_url,
           colors: String(colors),
+          vectorizer_version: RECRAFT_VECTORIZER.version,
           output_url: vectorData.image.url,
         },
       });
@@ -369,7 +383,10 @@ export async function POST(request) {
       cause_code: error.cause?.code || error.code || null,
       status: error.status || null,
     };
-    console.error('[Trace Step 3 Error]', { projectId, ...failure });
+    console.error('[Trace Step 3 Error]', JSON.stringify({
+      projectId, stage, elapsedMs: failure.elapsed_ms, cause: failure.cause_code,
+      status: failure.status, name: failure.error_name,
+    }));
 
     try {
       const charge = await findLatestProjectCharge(projectId);

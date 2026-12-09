@@ -1,7 +1,10 @@
 "use client";
+import { getWorkspaceMode } from '@/lib/workspaceMode';
+import { readApiResponse } from '@/lib/apiResponse.mjs';
 import { normalizeReferenceCategory } from '@/lib/referenceCategories.mjs';
 import { UNIVERSAL_AVAILABLE, UNIVERSAL_UNAVAILABLE_MESSAGE, isUniversalTraceType } from '@/lib/universalAvailability.mjs';
 import { artworkExportName } from '@/lib/artworkExport.mjs';
+import { VECTORIZER_WORKSPACE } from '@/lib/recraftVectorizer.mjs';
 
 // ─── React & Routing ──────────────────────────────────────────────────────────
 import BackToWorkspace from "@/components/BackToWorkspace";
@@ -21,6 +24,7 @@ import { useTraceExecution } from "./hooks/useTraceExecution";
 import SplitViewCanvas from "./components/SplitViewCanvas";
 import PropertiesPanel from "./components/PropertiesPanel";
 import UpscalePropertiesPanel from "./components/UpscalePropertiesPanel";
+import WorkspacePropertiesSidebar from "./components/WorkspacePropertiesSidebar";
 import CropModal from "./components/CropModal";
 import EraseModal from "./components/EraseModal";
 import ArtworkEditModal from "./components/ArtworkEditModal";
@@ -46,46 +50,6 @@ import {
 // ─── Supabase client — created ONCE at module level, not inside the component ─
 const supabase = createClient();
 
-const WORKSPACE_MODES = {
-  mockup: {
-    title: "GARMENT EXTRACT",
-    eyebrow: "APPAREL RECONSTRUCTION",
-    accent: "#d4ff59",
-  },
-  logo: {
-    title: "LOGO EXTRACT",
-    eyebrow: "PRECISION VECTOR TRACE",
-    accent: "#b8a7ff",
-  },
-  universal: {
-    title: "UNIVERSAL EXTRACT",
-    eyebrow: "FORENSIC ARTWORK RECOVERY",
-    accent: "#9effc8",
-  },
-  upscale: {
-    title: "SYNCRAFT UPSCALE",
-    eyebrow: "IMAGE ENHANCEMENT",
-    accent: "#6fddff",
-  },
-};
-
-function getWorkspaceMode(project) {
-  if (!project) {
-    return {
-      title: "DESIGN WORKSPACE",
-      eyebrow: "LOADING PROJECT",
-      accent: "#d4ff59",
-    };
-  }
-
-  return WORKSPACE_MODES[project.trace_type] || {
-    title: "DESIGN WORKSPACE",
-    eyebrow: "SYNCRAFT CREATIVE TOOL",
-    accent: "#d4ff59",
-  };
-}
-
-
 export default function Workspace() {
   const router = useRouter();
   const params = useParams();
@@ -93,6 +57,8 @@ export default function Workspace() {
 
   // ─── Core State ───────────────────────────────────────────────────────────
   const [project, setProject] = useState(null);
+  const [projectLoadError, setProjectLoadError] = useState('');
+  const [projectLoadAttempt, setProjectLoadAttempt] = useState(0);
   const [user, setUser] = useState(null);
   const [userCredits, setUserCredits] = useState(null);
   // Lifted out of PropertiesPanel: Extend Design re-runs the vectorize stage from
@@ -128,6 +94,7 @@ export default function Workspace() {
   const [upscaleError, setUpscaleError] = useState("");
   const [projectAccess, setProjectAccess] = useState(null);
   const [projectExpiresAt, setProjectExpiresAt] = useState(null);
+  const [separateArtCreditCost, setSeparateArtCreditCost] = useState(null);
   const [showShareModal, setShowShareModal] = useState(false);
   const canEditProject = projectAccess === "owner" || projectAccess === "edit";
   const universalUnavailable = !UNIVERSAL_AVAILABLE && isUniversalTraceType(project?.trace_type);
@@ -160,26 +127,41 @@ export default function Workspace() {
   // ─── Data Fetching ────────────────────────────────────────────────────────
   useEffect(() => {
     if (!projectId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setProjectLoadError('');
     const fetchData = async () => {
       try {
         const { data: { session } } = await supabase.auth.getSession();
+        if (signal.aborted) return;
         if (!session) {
-          router.push("/");
+          router.replace("/?login=required");
           return;
         }
         setUser(session.user);
 
         const projectResponse = await fetch(`/api/workspace-project?id=${encodeURIComponent(projectId)}`, {
           headers: { Authorization: `Bearer ${session.access_token}` },
+          signal,
         });
-        const projectPayload = await projectResponse.json();
+        if (projectResponse.status === 401) {
+          if (!signal.aborted) router.replace("/?login=required");
+          return;
+        }
+        const projectPayload = await readApiResponse(projectResponse, "Could not load this project. Please try again.");
+        if (signal.aborted) return;
         const projData = projectPayload.project;
         if (!projectResponse.ok || !projData) {
-          router.push("/");
+          setProjectLoadError(projectPayload.error || "Could not load this project. Please try again.");
+          return;
+        }
+        if (projData.canvas_data?.tool === VECTORIZER_WORKSPACE) {
+          router.replace(`/workspace/vectorizer?project=${encodeURIComponent(projectId)}`);
           return;
         }
         setProjectAccess(projectPayload.access);
         setProjectExpiresAt(projectPayload.expiresAt || null);
+        setSeparateArtCreditCost(projectPayload.separateArtCreditCost ?? null);
         const recovery = projData.canvas_data?.universal_recovery;
         setProject(recovery ? {
           ...projData,
@@ -187,6 +169,10 @@ export default function Workspace() {
           recovery_status: recovery.status || null,
           recovery_validation: recovery.validation || null,
         } : projData);
+
+        if (new URLSearchParams(window.location.search).get('tool') === 'ai-edit' &&
+          projectPayload.access !== 'view' && projData.generated_image_url &&
+          ['mockup', 'logo'].includes(projData.trace_type)) setShowAiEdit(true);
 
         if (projData.trace_type === "upscale") {
           const isLegacyResult = !!projData.generated_image_url
@@ -201,14 +187,15 @@ export default function Workspace() {
         if (session?.user) {
           const { data: profile } = await supabase
             .from("profiles").select("credits").eq("id", session.user.id).single();
-          if (profile) setUserCredits(profile.credits);
+          if (!signal.aborted && profile) setUserCredits(profile.credits);
         }
-      } catch (err) {
-        console.error("[Workspace] Data fetch error:", err);
+      } catch {
+        if (!signal.aborted) setProjectLoadError("Could not load this project. Please try again.");
       }
     };
     fetchData();
-  }, [projectId, router]);
+    return () => controller.abort();
+  }, [projectId, projectLoadAttempt, router]);
 
   useEffect(() => {
     const handleCreditsUpdate = async () => {
@@ -693,12 +680,17 @@ export default function Workspace() {
 
 
 
-      <main className="main-workspace" style={{ padding: 0 }}>
+      <main className="main-workspace main-workspace--editor" style={{ padding: 0 }}>
         {/* Split View Workspace */}
         <div className="canvas-area" style={{ padding: 0 }}>
           {!project ? (
             <div className="empty-state">
-              <h3>Loading Document...</h3>
+              {projectLoadError ? (
+                <>
+                  <h3 role="alert">{projectLoadError}</h3>
+                  <button type="button" className="btn-secondary" onClick={() => setProjectLoadAttempt(attempt => attempt + 1)}>Try again</button>
+                </>
+              ) : <h3>Loading Document...</h3>}
             </div>
           ) : (
             <SplitViewCanvas
@@ -783,6 +775,7 @@ export default function Workspace() {
         </div>
 
         {/* Right Properties Panel */}
+        <WorkspacePropertiesSidebar title={project?.trace_type === "upscale" ? "AI Upscale Settings" : "AI Trace Settings"}>
         {project?.trace_type === "upscale" ? (
           <UpscalePropertiesPanel
             project={project}
@@ -798,6 +791,7 @@ export default function Workspace() {
         ) : (
         <PropertiesPanel
           project={project}
+          separateArtCreditCost={separateArtCreditCost}
           traceState={traceState}
           isSavingCrop={isSavingCrop}
           cropSkipped={skippedCrop?.projectId === project?.id && skippedCrop?.sourceUrl === project?.original_image_url}
@@ -833,6 +827,7 @@ export default function Workspace() {
           readOnly={!canEditProject}
         />
         )}
+        </WorkspacePropertiesSidebar>
       </main>
 
       {/* ── Status Bar ───────────────────────────────────────────────── */}

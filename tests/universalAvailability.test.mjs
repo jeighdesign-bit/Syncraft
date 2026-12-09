@@ -1,8 +1,12 @@
+import { projectRequestStubs } from './helpers/projectRequest.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
+import { Agent } from 'undici';
 import * as resolutionPolicy from '../src/lib/extractionResolution.mjs';
+import { RECRAFT_VECTORIZER } from '../src/lib/recraftVectorizer.mjs';
+import { SEPARATE_ART_TOOL } from '../src/lib/objectLayers/review.mjs';
 import * as availability from '../src/lib/universalAvailability.mjs';
 import * as aspect from '../src/lib/aspectRatio.js';
 
@@ -42,13 +46,15 @@ async function harness(route, { traceType = 'universal', method = 'POST', owner 
     .replace(/^import[\s\S]*?;\r?\n/gm,'').replace(/export /g,'');
   const context = vm.createContext({
     ...resolutionPolicy,
+    RECRAFT_VECTORIZER,
+    SEPARATE_ART_TOOL, pilotEnabled: false,
     ...availability,...aspect,Response,Request,Headers,URL,Buffer,File,FormData,Blob,AbortSignal,setTimeout,
     process:{env:{FAL_KEY:'test-key',SUPABASE_SERVICE_ROLE_KEY:'test-signing-key'}},
     console:{log(){},warn(){},error(){},info(){}},
     NextResponse:{json:(body,options)=>Response.json(body,options)},
     PROJECT_ACCESS:{EDIT:'edit',VIEW:'view'},
     adminSupabase:{auth:{getUser:async()=>({data:{user},error:null})},from:query},
-    authenticateRequest:async()=>({user}),getProjectAccess:async(_userId,_projectId,options={})=>({
+    adobeDownloadUrl:()=>null,authenticateRequest:async()=>({user}),getProjectAccess:async(_userId,_projectId,options={})=>({
       // Honour the real access helper's selection contract: omitting trace_type
       // from a restricted select must not silently pass these availability tests.
       project:options.select && options.select!=='*'
@@ -59,7 +65,7 @@ async function harness(route, { traceType = 'universal', method = 'POST', owner 
     isAllowedStorageUrl:()=>true,isOwnedStorageUrl:()=>true,validateUrlForSSRF:async()=>true,normalizeUserImageUrl:value=>value,
     getAllowedStorageHosts:()=>['storage.test'],getAllowedProviderHosts:()=>['provider.test'],
     DEFAULT_MAX_IMAGE_BYTES:10e6,DEFAULT_MAX_UPSCALED_IMAGE_BYTES:100e6,DEFAULT_MAX_SVG_BYTES:10e6,
-    fetchStoredAsset:download,fetchWithSSRFProtection:download,fetch:provider,
+    Agent,fetchRecraft:provider,fetchStoredAsset:download,fetchWithSSRFProtection:download,fetch:provider,
     uploadToR2:async()=>{calls.uploads++;return sourceUrl;},getUploadUrl:async()=>{calls.uploads++;return {uploadUrl:sourceUrl,publicUrl:sourceUrl};},
     chargeCreditsVerified:async()=>{calls.charges++;throw Object.assign(new Error('Balance boundary'),{code:'INSUFFICIENT_CREDITS'});},
     refundCreditVerified:async()=>{calls.refunds++;return {refunded:true};},findLatestProjectCharge:async()=>null,
@@ -79,6 +85,7 @@ async function harness(route, { traceType = 'universal', method = 'POST', owner 
     checkBalance:async()=>{calls.balance++;return {hasBalance:false,error:'INSUFFICIENT_CREDITS'};},
     deductAndLog:async()=>{calls.writes++;},
   });
+  Object.assign(context, projectRequestStubs(context.adminSupabase));
   const handler = vm.runInContext(`${source}\n${method}`,context);
   const run = async (body = {}) => {
     const request = new Request(`https://app.test/api/${route}${method==='GET'?`?projectId=${projectId}&id=${projectId}`:''}`,{

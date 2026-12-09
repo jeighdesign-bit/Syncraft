@@ -5,6 +5,7 @@ import { uploadToR2, getR2DownloadUrl } from '@/lib/cloudflare';
 import { fetchStoredAsset } from '@/lib/storageDownload';
 import { downloadUpscaleFile } from '@/lib/upscaleDownload.mjs';
 import { optimizePngLosslessly } from '@/lib/pngOptimization.mjs';
+import { ESRGAN_ENDPOINT, esrganUpscaleInput } from '@/lib/esrganUpscale.mjs';
 import {
   fetchWithSSRFProtection,
   getAllowedProviderHosts,
@@ -16,7 +17,6 @@ import { findLatestProjectCharge, recordProviderUsage } from '@/lib/creditLedger
 import { supportsExtractionResolution, verifyNative4K, MAX_NATIVE_4K_BYTES } from '@/lib/extractionResolution.mjs';
 
 const PROVIDER = 'syncraft_upscale';
-const ENDPOINT = 'fal-ai/esrgan';
 const ACTIVE = ['submitting', 'queued', 'running', 'ready', 'saving'];
 const query = () => adminSupabase.from('provider_usage_logs');
 const jobKey = (project) =>
@@ -102,7 +102,7 @@ async function falRequest(path, { body, timeoutMs = 15_000 } = {}) {
       'UPSCALE_UNAVAILABLE',
       'Syncraft Upscale is temporarily unavailable. Your artwork is saved.',
     );
-  const response = await fetch(`https://queue.fal.run/${ENDPOINT}${path}`, {
+  const response = await fetch(`https://queue.fal.run/${ESRGAN_ENDPOINT}${path}`, {
     method: body ? 'POST' : 'GET',
     headers: {
       Authorization: `Key ${process.env.FAL_KEY}`,
@@ -247,7 +247,7 @@ export async function startTraceUpscale(project, actorId) {
       );
     submissionAttempted = true;
     const result = await falRequest('', {
-      body: { image_url: imageUrl, scale: 4 },
+      body: esrganUpscaleInput(imageUrl, 4),
       timeoutMs: 25_000,
     });
     if (typeof result.request_id !== 'string' || !/^[\w-]{1,150}$/.test(result.request_id))
@@ -488,7 +488,7 @@ export async function saveTraceUpscale(project) {
         projectId: project.id,
         userId: project.user_id,
         provider: 'fal',
-        endpoint: ENDPOINT,
+        endpoint: ESRGAN_ENDPOINT,
         providerRequestId: job.metadata.request_id,
         isOwnerTest: charge?.isOwnerTest === true,
         metadata: { operation: 'trace_upscale', source_url: job.metadata.source_url },

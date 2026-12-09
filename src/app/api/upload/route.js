@@ -1,27 +1,21 @@
+import { authenticateRequest } from '@/lib/projectAccess';
 import { NextResponse } from "next/server";
 import { universalUnavailableResponse } from "@/lib/universalAvailability.mjs";
 import { adminSupabase } from "@/lib/supabase";
 import { isAllowedStorageUrl, normalizeUserImageUrl } from "@/lib/ssrf";
+import { pilotEnabled, SEPARATE_ART_TOOL } from "@/lib/objectLayers/review.mjs";
 
 export async function POST(request) {
   try {
     // ─── Auth: verify token from the request header ───────────────────────────
     // NEVER trust userId from the request body — always verify server-side.
-    const authHeader = request.headers.get('authorization');
-    if (!authHeader) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-    const token = authHeader.replace('Bearer ', '').trim();
-    if (!token || token === 'undefined') {
-      return NextResponse.json({ error: 'Unauthorized: invalid token' }, { status: 401 });
-    }
-    const { data: { user }, error: authError } = await adminSupabase.auth.getUser(token);
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized: invalid session' }, { status: 401 });
-    }
+    const { user } = await authenticateRequest(request);
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     // ─────────────────────────────────────────────────────────────────────────
 
     const { imageUrl, traceType, projectName } = await request.json();
+    const separateArt = traceType === SEPARATE_ART_TOOL;
+    if (separateArt && !pilotEnabled) return NextResponse.json({ error: 'Separate Art is available in local development.' }, { status: 404 });
     const unavailable = universalUnavailableResponse(traceType);
     if (unavailable) return unavailable;
 
@@ -58,6 +52,7 @@ export async function POST(request) {
       trace_type: normalizedTraceType,
       user_id: user.id,
       ai_prompt: aiPrompt,
+      ...(separateArt ? { canvas_data: { tool: SEPARATE_ART_TOOL } } : {}),
       ...(normalizedTraceType === 'mockup' ? {
         canvas_data: {
           garment_mode_selection_version: 1,

@@ -27,7 +27,7 @@ const policyFiles = { terms: 'terms-of-service.txt', refunds: 'refund-and-paymen
 for (const [key, file] of Object.entries(policyFiles)) {
   test(`${key} page renders the complete policy, effective date and owner-supplied contact details`, async () => {
     const original = await readFile(new URL(`../docs/legal-drafts/2026-11-11/${file}`, import.meta.url), 'utf8');
-    assert.equal(drafts[key], original);
+    assert.equal(drafts[key].replaceAll('\r\n', '\n'), original.replaceAll('\r\n', '\n'));
     const html = renderToStaticMarkup(React.createElement(module.exports.default, { policy: key }));
     const rendered = plainText(html);
     const [header, ...blocks] = original.trim().split(/\r?\n\s*\r?\n/);

@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 
 export function GET() {
   return Response.json({
-    release: 'extraction-tiers-credits-community-legal-2026-11-14',
+    release: 'workspace-vectorizer-vela-2026-12-09',
     commit: process.env.VERCEL_GIT_COMMIT_SHA || process.env.SYNCRAFT_RELEASE_COMMIT || null,
     branch: process.env.VERCEL_GIT_COMMIT_REF || null,
     models: {

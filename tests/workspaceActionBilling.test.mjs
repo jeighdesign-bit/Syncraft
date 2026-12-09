@@ -1,3 +1,4 @@
+import { projectRequestStubs } from './helpers/projectRequest.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
@@ -34,6 +35,7 @@ for(const [route,amount,feature] of [['remove-bg',2,'background_removal'],['exte
       chargeCreditsVerified:async input=>{charges.push(input);throw Object.assign(new Error('Isolated billing boundary'),{code:'INSUFFICIENT_CREDITS'});},
       fal:{subscribe:async()=>{providers++;throw new Error('No provider calls permitted');}},
     };
+    Object.assign(context, projectRequestStubs(context.adminSupabase));
     const post=vm.runInNewContext(await source(route)+'\nPOST',context);
     const response=await post(new Request(`https://app.test/api/${route}`,{method:'POST',headers:{authorization:'Bearer isolated-test','content-type':'application/json'},body:JSON.stringify({projectId:project.id,pads:{left:0,right:32,top:0,bottom:0}})}));
     assert.equal(response.status,403);assert.equal(charges.length,1);assert.equal(charges[0].amount,amount);assert.equal(charges[0].feature,feature);assert.equal(providers,0);

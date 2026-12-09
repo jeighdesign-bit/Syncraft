@@ -34,11 +34,13 @@
 .paymentCopy { display:flex; flex:1; min-width:0; flex-direction:column; gap:7px; }
 .paymentTitle { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
 .paymentTitle strong { color:#e4e9dc; font-size:14px; font-weight:600; line-height:1.5; }
-.paymentStatus,.paymentStatusActive { display:inline-flex; align-items:center; min-height:22px; padding:2px 7px; border:1px solid #3b4133; border-radius:999px; background:#24291e; color:#a3ad96; font-size:10px; font-weight:500; line-height:1.4; white-space:nowrap; }
+.paymentStatus,.paymentStatusActive,.paymentStatusTemporary { display:inline-flex; align-items:center; min-height:22px; padding:2px 7px; border:1px solid #3b4133; border-radius:999px; background:#24291e; color:#a3ad96; font-size:10px; font-weight:500; line-height:1.4; white-space:nowrap; }
 .paymentStatusActive { color:#c3dba6; border-color:#4c5e39; background:#2b3522; }
+.paymentStatusTemporary { color:#ffda94; border-color:#695128; background:#382d1b; }
 .paymentDescription { max-width:54ch; color:#a1a995; font-size:12px; line-height:1.6; }
 .paymentBrands { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-top:5px; min-height:20px; }
 .paymentBrands img { display:block; height:16px; max-width:76px; width:auto; object-fit:contain; }
+.paymentBrands .goTymeLogo { height:22px; padding:3px 5px; border-radius:4px; background:#e0fbfc; }
 .paymentArrow { align-self:center; flex-shrink:0; color:#a6b791; }
 .paymentNotice { display:flex; align-items:flex-start; gap:9px; margin-top:16px; padding:0 2px; color:#969f8b; font-size:12px; line-height:1.6; }
 .paymentNotice svg { flex-shrink:0; margin-top:2px; color:#a9c58a; }
@@ -87,6 +89,12 @@
 .qrRegenerate:hover:not(:disabled) { background:#d6e8b7; }
 .qrRegenerate:disabled { opacity:.6; cursor:wait; }
 .qrRegenerate:focus-visible { outline:2px solid #c4d99f; outline-offset:3px; }
+.downloadQr { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:40px; margin-top:8px; color:#333b2e; font-size:12px; font-weight:600; }
+.bankProof { display:grid; gap:12px; margin-top:18px; }
+.bankField { display:grid; gap:6px; min-width:0; color:#d6dfc8; font-size:12px; }
+.bankField input { min-width:0; width:100%; padding:10px; border:1px solid #414a35; border-radius:8px; background:#151813; color:#e4e9dc; font:inherit; }
+.bankField input:focus-visible,.downloadQr:focus-visible { outline:2px solid #8da571; outline-offset:2px; }
+.bankField input::file-selector-button { margin-right:8px; padding:5px 8px; border:0; border-radius:4px; background:#30392a; color:#e4e9dc; font:inherit; cursor:pointer; }
 @media(max-width:600px) {
   .qrLayout { grid-template-columns:minmax(0,1fr); }
   .qrCodeCard { padding:20px; }

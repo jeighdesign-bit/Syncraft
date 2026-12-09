@@ -1,3 +1,4 @@
+import { projectRequestStubs } from './helpers/projectRequest.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -31,6 +32,7 @@ async function harness(options = {}) {
     refundCreditVerified: async () => { calls.refunds++; },
     fetch: async () => { calls.provider++; throw new Error('Must not start provider work'); },
   });
+  Object.assign(context, projectRequestStubs(context.adminSupabase));
   const post = vm.runInContext(`${source}\nPOST`, context);
   const res = await post(new Request('https://app.test/api/trace', { method: 'POST',
     headers: { authorization: 'Bearer session', 'content-type': 'application/json' }, body: JSON.stringify({ projectId: 'project', step: 1 }) }));

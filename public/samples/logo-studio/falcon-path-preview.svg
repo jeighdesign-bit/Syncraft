@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="90 -55 1340 1080">
+  <title>Falcon mascot with its silhouette selected</title>
+  <defs>
+    <path id="silhouette" d="M238 415
+      C350 202 551 71 770 71
+      C989 71 1180 223 1195 336
+      C1271 382 1306 444 1306 504
+      C1306 564 1257 643 1202 666
+      C1224 574 1153 535 1068 559
+      C953 591 895 657 827 728
+      C748 799 639 810 535 837
+      L557 806 Q405 853 284 977
+      Q294 854 350 753 L240 826
+      Q253 689 329 574 L268 622
+      Q273 488 374 371 Q308 381 238 415 Z"/>
+    <rect id="anchor" x="-11" y="-11" width="22" height="22" fill="#f1fffc"
+      stroke="#227b80" stroke-width="1.2" vector-effect="non-scaling-stroke"/>
+  </defs>
+
+  <g id="falcon">
+    <use href="#silhouette" fill="#200c31"/>
+    <path fill="#ffc062" d="M283 372 Q435 176 662 218 Q520 259 456 414
+      Q374 465 310 538 Q361 387 495 309 Q389 309 283 372 Z"/>
+    <path fill="#bf9be7" d="M269 771 Q346 547 503 447 Q476 493 472 537
+      Q587 361 806 330 L842 332 Q883 418 977 418
+      Q704 386 574 665 Q429 753 309 929 Q388 714 519 602 Q376 643 269 771 Z"/>
+    <path fill="#fff0da" d="M441 213 Q601 100 772 100 C956 100 1148 213 1165 332
+      Q1147 336 1122 309 Q1146 376 1060 340 C931 291 861 211 724 277
+      Q806 273 842 332 Q631 305 454 416 Q573 230 773 226 Q608 149 441 213 Z"/>
+    <path fill="#fff0da" d="M911 302 L947 318 C932 360 985 383 1000 343 L1022 353
+      C990 418 886 380 911 302 Z"/>
+    <path fill="#ffab25" fill-rule="evenodd" d="M1142 353 Q1157 342 1177 356
+      C1300 426 1308 530 1226 623 C1251 508 1089 463 905 487
+      C1027 450 1085 439 1142 353 Z
+      M1134 433 Q1148 374 1197 412 C1167 412 1159 434 1134 433 Z"/>
+    <path fill="#fff0da" d="M698 585 Q715 409 882 417 Q1016 425 1065 406
+      Q1027 438 964 454 Q896 475 860 503 Q1009 480 1118 521
+      Q1040 513 918 570 Q819 544 698 585 Z"/>
+    <path fill="#ffab25" d="M350 880 Q519 624 901 576 Q841 608 787 676
+      Q719 756 585 800 L692 707 Q509 737 350 880 Z"/>
+  </g>
+
+  <!-- The selected outline reuses the artwork path. Squares mark its endpoints,
+       and the two pairs of round handles sit at its actual cubic control points. -->
+  <g id="path-selection">
+    <use href="#silhouette" fill="none" stroke="#83eee0" stroke-width="1" vector-effect="non-scaling-stroke"/>
+    <g fill="none" stroke="#83eee0" stroke-width=".9">
+      <path d="M551 71 H989 M1306 444 V564" vector-effect="non-scaling-stroke"/>
+    </g>
+    <g fill="#83eee0">
+      <circle cx="551" cy="71" r="9"/><circle cx="989" cy="71" r="9"/>
+      <circle cx="1306" cy="444" r="9"/><circle cx="1306" cy="564" r="9"/>
+    </g>
+    <use href="#anchor" x="238" y="415"/><use href="#anchor" x="770" y="71"/>
+    <use href="#anchor" x="1195" y="336"/><use href="#anchor" x="1306" y="504"/>
+    <use href="#anchor" x="1202" y="666"/><use href="#anchor" x="1068" y="559"/>
+    <use href="#anchor" x="827" y="728"/><use href="#anchor" x="535" y="837"/>
+    <use href="#anchor" x="557" y="806"/><use href="#anchor" x="284" y="977"/>
+    <use href="#anchor" x="350" y="753"/><use href="#anchor" x="240" y="826"/>
+    <use href="#anchor" x="329" y="574"/><use href="#anchor" x="268" y="622"/>
+    <use href="#anchor" x="374" y="371"/>
+  </g>
+</svg>

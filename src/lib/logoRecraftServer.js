@@ -14,12 +14,14 @@ export function validateLogoSvg(buffer) {
   }
 }
 
-export async function generateRecraftLogo(input, sourceBuffer, sourceFormat, { request = fetch, styleReferenceBuffer } = {}) {
+export async function generateRecraftLogo(input, sourceBuffer, sourceFormat, { request = fetch, styleReferenceBuffer, vectorizer } = {}) {
   const token = process.env.RECRAFT_API_TOKEN || process.env.RECRAFT_API_KEY;
   if (!token) throw new Error('Recraft is not configured on this server.');
   if (sourceFormat === 'svg') validateLogoSvg(sourceBuffer);
   let image;
-  if (sourceBuffer) {
+  if (sourceBuffer && vectorizer) {
+    image = dataUrl(sourceBuffer, `image/${sourceFormat}`);
+  } else if (sourceBuffer) {
     // Keep SVG background removal vector-native; rasterize references only.
     const nativeSvg = sourceFormat === 'svg' && input.operation === 'removeBg';
     const buffer = nativeSvg ? sourceBuffer : await sharp(sourceBuffer, { limitInputPixels: 25_000_000 })
@@ -31,7 +33,7 @@ export async function generateRecraftLogo(input, sourceBuffer, sourceFormat, { r
   // Bound even a noisy RGBA reference below the adapter's encoded payload cap.
   const guides = styleReferenceBuffer ? { references: [dataUrl(await sharp(styleReferenceBuffer, { limitInputPixels: 25_000_000 }).resize({ width: 768, height: 768, fit: 'inside', withoutEnlargement: true }).png().toBuffer(), 'image/png')], metadata: { role: 'user-style-inspiration', referenceCount: 1 } }
     : await prepareLogoVisualGuides(input);
-  const plan = recraftLogoPlan({ ...input, sourceFormat }, { image, styleReferences: guides.references });
+  const plan = recraftLogoPlan({ ...input, sourceFormat }, { image, styleReferences: guides.references, vectorizer });
   const response = await request(`https://external.api.recraft.ai/v1/${plan.endpoint}`, {
     method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(plan.body), signal: AbortSignal.timeout(105_000),

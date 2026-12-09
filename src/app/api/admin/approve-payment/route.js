@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { adminSupabase } from "@/lib/supabase";
 import { CREDIT_PLANS } from "@/lib/paymentPlans";
 import { authenticateAdminRequest } from "@/lib/adminAuth";
@@ -83,7 +83,7 @@ export async function POST(request) {
       // Log the transaction
       await adminSupabase.from('credit_logs').insert({
         user_id: claimedRequest.user_id,
-        action: 'Top-Up via GCash',
+        action: 'Top-Up via manual payment',
         amount: creditsToAdd
       });
 
@@ -104,9 +104,9 @@ export async function POST(request) {
 
     if (shouldAddCredits) {
       const plan = CREDIT_PLANS[claimedRequest.plan];
-      await sendPaymentReceipt({
+      after(() => sendPaymentReceipt({
         to: claimedRequest.email,
-        provider: "GCash",
+        provider: "Manual payment",
         plan: plan?.label || claimedRequest.plan,
         credits: creditsToAdd,
         amount: new Intl.NumberFormat("en-PH", {
@@ -115,7 +115,7 @@ export async function POST(request) {
         }).format(Number(claimedRequest.amount || plan?.amount || 0) / 100),
         reference: claimedRequest.reference_number || null,
         paymentRecordId: claimedRequest.id,
-      });
+      }));
     }
 
     return NextResponse.json({

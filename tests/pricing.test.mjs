@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 
 import { CREDIT_COST } from "../src/lib/pricing.js";
 import { CREDIT_PLANS } from "../src/lib/paymentPlans.js";
+import { TEMPORARY_BANK_QR_ENABLED } from "../src/lib/paymentMethods.mjs";
 import { EXTRACTION_RESOLUTIONS } from "../src/lib/extractionResolution.mjs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -19,7 +20,7 @@ test("all extraction tools share the approved 12-credit 1K default", () => {
 
 test("approved workspace action prices preserve extraction, upscale and Logo Studio pricing", () => {
   assert.deepEqual(CREDIT_COST, {
-    trace: 12, universal: 12, removeBg: 2, upscale: 12, extend: 6, artworkEdit: 4,
+    trace: 12, universal: 12, removeBg: 2, separateArt: 24, upscale: 12, extend: 6, artworkEdit: 4,
     logoGenerate: 8, logoImageGenerate: 8, logoSketchGenerate: 8,
     logoVariations: 6, logoEdit: 8, logoRemoveBg: 2, logoVectorize: 2,
   });
@@ -35,6 +36,7 @@ async function renderPricingComponent(name, props = {}) {
   const dependencies = {
     '@/components/CreditAmount': creditAmountModule,
     "@/lib/pricing": { CREDIT_COST }, "@/lib/paymentPlans": { CREDIT_PLANS },
+    "@/lib/paymentMethods.mjs": { TEMPORARY_BANK_QR_ENABLED },
     "@/lib/extractionResolution.mjs": { EXTRACTION_RESOLUTIONS },
     "@/components/CurrencyToggle": { __esModule: true, default: () => null },
     "./SectionBadge": { __esModule: true, default: ({ children }) => React.createElement("span", null, children) },

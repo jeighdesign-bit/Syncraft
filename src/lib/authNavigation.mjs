@@ -11,3 +11,6 @@ export function getSignInDestination(origin, next) {
     return fallback;
   }
 }
+export function canRetrySessionCheck(error) {
+  return error?.name === 'AuthRetryableFetchError' || error?.status === 429 || error?.status >= 500;
+}

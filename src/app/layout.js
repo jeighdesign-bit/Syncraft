@@ -1,4 +1,4 @@
-import { Outfit } from "next/font/google";
+import localFont from "next/font/local";
 import { ToastContainer } from "@/components/Toast";
 import CookieConsent from "./components/CookieConsent";
 import GoogleAnalytics from "./components/GoogleAnalytics";
@@ -7,7 +7,11 @@ import "./globals.css";
 import "./responsive.css";
 import { DEFAULT_OG_IMAGE, SITE_URL } from "@/lib/site";
 
-const outfit = Outfit({ subsets: ["latin"], display: "swap" });
+const outfit = localFont({
+  src: "./fonts/outfit-latin.woff2",
+  weight: "100 900",
+  display: "swap",
+});
 
 export const viewport = { width: "device-width", initialScale: 1, viewportFit: "cover" };
 

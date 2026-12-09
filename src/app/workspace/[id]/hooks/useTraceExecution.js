@@ -179,11 +179,15 @@ export function useTraceExecution({
         throw sessionExpiredError(label);
       }
 
-      let data = {};
+      let data;
       try {
         data = JSON.parse(rawText);
-      } catch {
-        data = { error: res.status === 504 ? '504 Timeout' : `Server Error ${res.status}` };
+      } catch {}
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        const timedOut = res.status === 504;
+        throw Object.assign(new Error(timedOut ? traceTimeoutMessage(label) : 'The server returned an unreadable response.'), {
+          code: timedOut ? 'REQUEST_TIMEOUT' : 'INVALID_API_RESPONSE', status: res.status, label,
+        });
       }
 
       if (!res.ok || data.success === false) {
@@ -534,6 +538,8 @@ export function useTraceExecution({
 
         const isExpectedRecoveryOutcome =
           error.code?.startsWith('UPSCALE_') ||
+          error.code?.startsWith('LOCAL_OPENAI_') ||
+          error.code === 'INVALID_API_RESPONSE' ||
           error.code === 'RECOVERY_ALREADY_RUNNING' ||
           error.code === 'REQUEST_NETWORK_FAILED' ||
           error.code === 'VECTORIZE_NETWORK_FAILED' ||

@@ -1,3 +1,4 @@
+import { projectRequestStubs } from './helpers/projectRequest.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
@@ -22,7 +23,7 @@ async function imageRoute(options = {}) {
   const { POST } = vm.runInNewContext(`${source}\n({POST})`, {
     Response, NextResponse: Response, AbortSignal, console: { error() {} },
     finalArtworkRaster, artworkExportName, artworkImageFormat, encodeArtworkImage,
-    adminSupabase: { auth: { getUser: async () => ({ data: { user: options.invalidSession ? null : { id: 'editor' } } }) } },
+    ...projectRequestStubs({ auth: { getUser: async () => ({ data: { user: options.invalidSession ? null : { id: 'editor' } } }) } }),
     enforceRateLimit: async () => ({ success: true }), PROJECT_ACCESS: { EDIT: 'edit' },
     getProjectAccess: async (_id, _projectId, access) => { calls.push({ access }); return { project: options.denied ? null : project }; },
     isOwnedStorageUrl: (url, owner) => !options.unowned && url.startsWith('https://storage.test/') && owner.userId === 'owner',

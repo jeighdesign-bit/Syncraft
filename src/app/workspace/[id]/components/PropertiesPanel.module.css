@@ -63,6 +63,9 @@
 .generationDetails { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; min-height: 44px; padding-left: 5px; color: #f2f2f2; }
 .generationDetails > svg { flex: 0 0 13px; }
 .generationDetails[data-disabled=true] { opacity: .5; }
+.generationAction { width: 100%; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.generationAction:disabled { cursor: not-allowed; }
+.generationAction .generateButton { cursor: inherit; }
 .compareBar { width: 100%; justify-content: center; color: #f2f2f2; font: inherit; text-align: left; cursor: pointer; }
 .compareLabel { display: flex; align-items: center; gap: 9px; min-width: 0; font-size: 13px; font-weight: 500; line-height: 1.4; }
 .compareLabel > svg { flex-shrink: 0; opacity: .9; }
@@ -111,11 +114,11 @@
   color: #242424;
   transition: background 150ms ease, transform 150ms ease;
 }
-.generateButton:hover:not(:disabled) .generateCircle { background: #dedede; }
-.generateButton:active:not(:disabled) .generateCircle { transform: scale(.94); }
-.generateButton:focus-visible { outline: 2px solid #dedede; outline-offset: 2px; }
+button.generateButton:hover:not(:disabled) .generateCircle, .generationAction:hover:not(:disabled) .generateCircle { background: #dedede; }
+button.generateButton:active:not(:disabled) .generateCircle, .generationAction:active:not(:disabled) .generateCircle { transform: scale(.94); }
+.generateButton:focus-visible, .generationAction:focus-visible { outline: 2px solid #dedede; outline-offset: 2px; }
 .generateButton:disabled { cursor: not-allowed; }
-.generateButton:disabled .generateCircle { background: #494949; color: #a4a4a4; }
+.generateButton:disabled .generateCircle, .generationAction:disabled .generateCircle { background: #494949; color: #a4a4a4; }
 .generationStatus { margin: 9px 6px 0; color: #b4b4b4; font-size: 12px; line-height: 1.4; }
 
 @media (prefers-reduced-motion: reduce) {

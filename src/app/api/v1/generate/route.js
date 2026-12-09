@@ -4,11 +4,15 @@ import { buildGarmentExtractionInput } from "@/lib/garmentExtractionConfig.mjs";
 import { validateApiKey } from "@/services/b2b/authService";
 import { checkBalance, deductAndLog } from "@/services/b2b/billingService";
 import { fetchWithRetry } from "@/lib/fetchWithRetry";
+import { ESRGAN_ENDPOINT, esrganUpscaleInput } from "@/lib/esrganUpscale.mjs";
+import { RECRAFT_VECTORIZER } from "@/lib/recraftVectorizer.mjs";
 import { fetchWithSSRFProtection, getAllowedProviderHosts, DEFAULT_MAX_UPSCALED_IMAGE_BYTES } from "@/lib/ssrf";
 import { universalUnavailableResponse } from "@/lib/universalAvailability.mjs";
 
 export const runtime = 'nodejs';
 export const maxDuration = 120;
+
+const EXTRACTION_AND_UPSCALE_COST_USD = 0.154;
 
 // ==========================================
 // PROMPTS
@@ -28,7 +32,7 @@ const PROMPTS = {
 export async function POST(request) {
   let authResult;
   let B2B_CREDIT_COST = 40;
-  let B2B_RAW_COST_USD = 0.164;
+  let B2B_RAW_COST_USD = EXTRACTION_AND_UPSCALE_COST_USD + RECRAFT_VECTORIZER.costUsd;
   let mode = 'keep_artwork';
 
   try {
@@ -61,9 +65,6 @@ export async function POST(request) {
     if (mode === 'bg_remover') {
       B2B_CREDIT_COST = 5;
       B2B_RAW_COST_USD = 0.002;
-    } else {
-      B2B_CREDIT_COST = 40;
-      B2B_RAW_COST_USD = 0.164;
     }
 
     // 3. Check Billing Balance
@@ -113,13 +114,12 @@ export async function POST(request) {
       const extractedUrl = nanoResult?.data?.images?.[0]?.url;
       if (!extractedUrl) throw new Error("Nano Banana 2.1 failed to return an image.");
 
-      const { fal } = await import("@fal-ai/client");
       const recraftApiToken = process.env.RECRAFT_API_TOKEN || process.env.RECRAFT_API_KEY;
       if (!recraftApiToken) throw new Error("RECRAFT_API_TOKEN is missing.");
 
       console.log(`[B2B - ${company.name}] Starting ESRGAN Upscale...`);
-      const esrganResult = await fal.subscribe("fal-ai/esrgan", {
-        input: { image_url: extractedUrl, scale: 4 },
+      const esrganResult = await fal.subscribe(ESRGAN_ENDPOINT, {
+        input: esrganUpscaleInput(extractedUrl, 4),
       });
       const upscaledUrl = esrganResult?.data?.image?.url || esrganResult?.data?.image_url;
       if (!upscaledUrl) throw new Error("ESRGAN failed to return an image.");
@@ -139,10 +139,11 @@ export async function POST(request) {
 
       const blob = new Blob([compressedBuffer], { type: 'image/png' });
       const vectorizeFormData = new FormData();
-      vectorizeFormData.append('image', blob, 'image.png');
+      vectorizeFormData.append('file', blob, 'image.png');
+      vectorizeFormData.append('version', RECRAFT_VECTORIZER.version);
 
-      console.log(`[B2B - ${company.name}] Starting Recraft Vectorize...`);
-      const recraftVectorRes = await fetchWithRetry("https://external.api.recraft.ai/v1/images/vectorize", {
+      console.log(`[B2B - ${company.name}] Starting Recraft Vectorizer (${RECRAFT_VECTORIZER.version})...`);
+      const recraftVectorRes = await fetchWithRetry(`https://external.api.recraft.ai/v1/${RECRAFT_VECTORIZER.endpoint}`, {
         method: "POST",
         headers: { "Authorization": `Bearer ${recraftApiToken}` },
         body: vectorizeFormData,

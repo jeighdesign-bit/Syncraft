@@ -12,7 +12,7 @@ import {
   DEFAULT_MAX_UPSCALED_IMAGE_BYTES,
   isOwnedStorageUrl,
 } from "@/lib/ssrf";
-import { getProjectAccess, PROJECT_ACCESS } from "@/lib/projectAccess";
+import { authenticateRequest, getProjectAccess, PROJECT_ACCESS } from "@/lib/projectAccess";
 import { artworkExportAssets, artworkExportName, artworkImageFormat } from "@/lib/artworkExport.mjs";
 import { encodeArtworkImage } from "@/lib/artworkExportServer";
 
@@ -40,16 +40,8 @@ function assetFailureStatus(errors) {
 
 export async function POST(request) {
   try {
-    const authHeader = request.headers.get("authorization");
-    if (!authHeader) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const token = authHeader.replace("Bearer ", "").trim();
-    const { data: { user }, error: authError } = await adminSupabase.auth.getUser(token);
-    if (authError || !user) {
-      return NextResponse.json({ error: "Unauthorized: invalid session" }, { status: 401 });
-    }
+    const { user } = await authenticateRequest(request);
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const rateLimit = await enforceRateLimit({
       namespace: "api:prepare-zip:user",

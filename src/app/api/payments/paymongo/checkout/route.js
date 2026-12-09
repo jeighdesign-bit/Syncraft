@@ -2,11 +2,21 @@ import { NextResponse } from "next/server";
 import { adminSupabase } from "@/lib/supabase";
 import { getCreditPlan } from "@/lib/paymentPlans";
 import { createPaymongoQrPhDirectIntent } from "@/lib/paymongo";
+import { TEMPORARY_BANK_QR_ENABLED } from "@/lib/paymentMethods.mjs";
 import { enforceRateLimit } from "@/lib/rateLimit";
 
 export const runtime = "nodejs";
 
+const QR_PH_UNAVAILABLE = "QR Ph is temporarily unavailable. Please use a credit card.";
+
 export async function POST(request) {
+  if (TEMPORARY_BANK_QR_ENABLED) {
+    return NextResponse.json(
+      { error: "QR Ph is temporarily unavailable. Reopen checkout and choose GoTyme Bank Transfer." },
+      { status: 503 },
+    );
+  }
+
   let localPayment = null;
   let checkoutSessionCreated = false;
 
@@ -64,8 +74,8 @@ export async function POST(request) {
     if (insertErr || !insertedPayment) {
       console.error("[PayMongo Checkout] Failed to create local payment:", insertErr);
       return NextResponse.json(
-        { error: "Failed to prepare PayMongo checkout record." },
-        { status: 500 },
+        { error: QR_PH_UNAVAILABLE },
+        { status: 503 },
       );
     }
     localPayment = insertedPayment;
@@ -84,8 +94,8 @@ export async function POST(request) {
         .update({ status: "failed" })
         .eq("id", localPayment.id);
       return NextResponse.json(
-        { error: "PayMongo did not return a QR code image" },
-        { status: 502 },
+        { error: QR_PH_UNAVAILABLE },
+        { status: 503 },
       );
     }
 
@@ -112,8 +122,8 @@ export async function POST(request) {
 
     console.error("[PayMongo Checkout] Error:", error?.message);
     return NextResponse.json(
-      { error: error?.message || "Failed to create PayMongo checkout" },
-      { status: 500 },
+      { error: QR_PH_UNAVAILABLE },
+      { status: 503 },
     );
   }
 }

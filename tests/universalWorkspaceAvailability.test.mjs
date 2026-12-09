@@ -9,6 +9,7 @@ import * as availability from '../src/lib/universalAvailability.mjs';
 import { REFERENCE_CATEGORIES, normalizeReferenceCategory } from '../src/lib/referenceCategories.mjs';
 import { canResumeTraceUpscale } from '../src/lib/traceRequestPolicy.mjs';
 import { finalArtworkRaster, artworkExportName } from '../src/lib/artworkExport.mjs';
+import { getWorkspaceMode } from '../src/lib/workspaceMode.js';
 
 const CreditAmount=({amount,unit='credits'})=>react.createElement('span',{'data-credit-amount':''},amount,unit || 'credits');
 const react={createElement:(type,props,...children)=>type===CreditAmount?CreditAmount(props):({type,props:{...props,children}})};
@@ -26,10 +27,10 @@ async function panel(props={}) {
   const callbacks=Object.fromEntries(['onExecuteTrace','onRetryVector','onResumeUpscale','onReferenceCategoryChange','onVectorColorsChange',
     'onOpenAiEdit','onOpenRemoveBg','onOpenErase','onOpenCrop','onEnterExtend','onProceedExtend','onCancelExtend',
     'onDownloadSvg','onDownloadPsd','onDownloadRaster','onDownloadAll','onOpenCompare','onOpenTopUp'].map(name=>[name,()=>{events.push(name);} ]));
-  const context=vm.createContext({...resolutionPolicy,...availability,UNIVERSAL_AVAILABLE:props.universalAvailable ?? availability.UNIVERSAL_AVAILABLE,CreditAmount,styles:{generationBar:'generation-bar',generateButton:'generate-action',compareBar:'compare-bar'},Select:'select',React:react,memo:fn=>fn,useRef:current=>({current}),useState:value=>[value,()=>{}],CREDIT_COST,
+  const context=vm.createContext({...resolutionPolicy,...availability,UNIVERSAL_AVAILABLE:props.universalAvailable ?? availability.UNIVERSAL_AVAILABLE,CreditAmount,styles:{generationBar:'generation-bar',generateButton:'generate-action',compareBar:'compare-bar'},Select:'select',ObjectLayersAction:'ObjectLayersAction',React:react,memo:fn=>fn,useRef:current=>({current}),useState:value=>[value,()=>{}],CREDIT_COST,
     REFERENCE_CATEGORIES,normalizeReferenceCategory,canResumeTraceUpscale,finalArtworkRaster,
     useExtractionModels:()=>({option:null,loading:false}),
-    ...Object.fromEntries(['Download','Columns2','ChevronDown','FolderDown','Loader2','X','ImageMinus','Eraser','Scissors','Expand','WandSparkles','ArrowUp','Zap'].map(name=>[name,name])),
+    ...Object.fromEntries(['AdobeAppIcon','Download','Columns2','ChevronDown','FolderDown','Loader2','X','ImageMinus','Eraser','Scissors','Expand','WandSparkles','ArrowUp','Zap'].map(name=>[name,name])),
   });
   const component=vm.runInContext(code,context);
   return {events,tree:component({project,traceState:'idle',userCredits:100,vectorColors:'auto',readOnly:false,...callbacks,...props})};
@@ -74,9 +75,9 @@ async function workspace(traceType='universal') {
   const stateNames=[...source.matchAll(/const\s*\[(\w+),[^\]]+\]\s*=\s*useState/g)].map(match=>match[1]);
   const states={},events={generate:0,prepare:0,fetch:0},seed={project:{...project,trace_type:traceType},projectAccess:'owner',userCredits:100};
   let stateIndex=0,hookProps;
-  const componentNames=['BackToWorkspace','Eye','Pencil','CheckCircle2','Share2','SplitViewCanvas','PropertiesPanel','UpscalePropertiesPanel',
+  const componentNames=['BackToWorkspace','Eye','Pencil','CheckCircle2','Share2','SplitViewCanvas','PropertiesPanel','UpscalePropertiesPanel','WorkspacePropertiesSidebar',
     'CropModal','EraseModal','ArtworkEditModal','RemoveBgModal','CompareModal','NoCreditsModal','TopUpModal','AccountCreditMenu','ShortcutsModal','ShareProjectModal'];
-  const context=vm.createContext({...resolutionPolicy,...availability,normalizeReferenceCategory,artworkExportName,React:react,
+  const context=vm.createContext({...resolutionPolicy,...availability,normalizeReferenceCategory,artworkExportName,getWorkspaceMode,React:react,
     useState:initial=>{const name=stateNames[stateIndex++];states[name]=name in seed?seed[name]:initial;return [states[name],value=>{states[name]=typeof value==='function'?value(states[name]):value;}];},
     useCallback:fn=>fn,useEffect(){},useMemo:fn=>fn(),useRef:initial=>({current:initial}),
     useParams:()=>({id:'p'}),useRouter:()=>({push(){}}),createClient:()=>({}),

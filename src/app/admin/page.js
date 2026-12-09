@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createBrowserClient } from "@supabase/ssr";
@@ -26,6 +26,7 @@ import "../globals.css";
 
 const EMPTY_REVENUE = { today: 0, month: 0, overall: 0 };
 const COST_PER_PROJECT = 2;
+const PENDING_TOP_UP_REFRESH_MS = 15_000;
 const pesoFormatter = new Intl.NumberFormat("en-PH", {
   style: "currency",
   currency: "PHP",
@@ -122,6 +123,7 @@ export default function AdminDashboard() {
   const [storeProcessingAction, setStoreProcessingAction] = useState(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [hasNewRequests, setHasNewRequests] = useState(false);
+  const pendingRequestVersion = useRef(0);
   const router = useRouter();
 
   const [supabase] = useState(() => createBrowserClient(
@@ -130,11 +132,13 @@ export default function AdminDashboard() {
   ));
 
   const fetchRequests = async (token, options = {}) => {
+    const version = ++pendingRequestVersion.current;
     if (!options.silent) setLoading(true);
     if (options.manual) setIsRefreshing(true);
     try {
-      const response = await fetch("/api/admin/get-dashboard", {
+      const response = await fetch(options.pendingOnly ? "/api/admin/get-dashboard?view=pending-top-ups" : "/api/admin/get-dashboard", {
         headers: { Authorization: `Bearer ${token}` },
+        signal: options.signal,
       });
       const data = await response.json();
       if (response.status === 401 && !options.authRetried) {
@@ -155,11 +159,14 @@ export default function AdminDashboard() {
       }
 
       const requestRows = data.requests || [];
-      setRequests(
-        requestRows
-          .filter((request) => request.status === "pending")
-          .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
-      );
+      if (version === pendingRequestVersion.current) {
+        setRequests(
+          requestRows
+            .filter((request) => request.status === "pending")
+            .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
+        );
+      }
+      if (options.pendingOnly) return true;
       setApprovedRequests(requestRows.filter((request) => appearsInManualPaymentHistory(request.status)));
       setStoreRequests((data.storeRequests || []).filter((request) => request.status === "pending"));
       setStoreStats({ pending: 0, fulfilled: 0, rejected: 0, total: 0, ...(data.storeStats || {}) });
@@ -175,6 +182,7 @@ export default function AdminDashboard() {
       if (options.manual) setHasNewRequests(false);
       return true;
     } catch (error) {
+      if (options.pendingOnly) return false;
       if (error.status === 401) {
         await supabase.auth.signOut({ scope: "local" });
       }
@@ -182,17 +190,38 @@ export default function AdminDashboard() {
       if (error.status !== 401 && error.status !== 403) console.error(error);
       return false;
     } finally {
-      setLoading(false);
-      setIsRefreshing(false);
+      if (!options.pendingOnly) {
+        setLoading(false);
+        setIsRefreshing(false);
+      }
     }
   };
 
   useEffect(() => {
     let fallbackInterval;
+    let pendingRefreshInterval;
+    let pendingRefreshRunning = false;
     let realtimeChannel;
+    const controller = new AbortController();
+
+    const refreshPendingTopUps = async () => {
+      if (controller.signal.aborted || pendingRefreshRunning || document.visibilityState !== "visible") return;
+      pendingRefreshRunning = true;
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session && !controller.signal.aborted) {
+          await fetchRequests(session.access_token, { silent: true, pendingOnly: true, signal: controller.signal });
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) console.error("[Admin] Pending top-ups refresh failed:", error);
+      } finally {
+        pendingRefreshRunning = false;
+      }
+    };
 
     const checkAdmin = async () => {
       const { data: { session } } = await supabase.auth.getSession();
+      if (controller.signal.aborted) return;
       if (!session) {
         setLoading(false);
         router.replace("/");
@@ -200,6 +229,7 @@ export default function AdminDashboard() {
       }
 
       const isAuthorized = await fetchRequests(session.access_token);
+      if (controller.signal.aborted) return;
       if (!isAuthorized) {
         router.replace("/");
         return;
@@ -211,7 +241,7 @@ export default function AdminDashboard() {
         .on("postgres_changes", { event: "INSERT", schema: "public", table: "payment_requests" }, (payload) => {
           toast.success(`New payment from ${payload.new?.email || "a user"}`);
           setHasNewRequests(true);
-          fetchRequests(session.access_token, { silent: true });
+          void refreshPendingTopUps();
         })
         .on("postgres_changes", { event: "UPDATE", schema: "public", table: "payment_requests" }, () => {
           fetchRequests(session.access_token, { silent: true });
@@ -225,6 +255,8 @@ export default function AdminDashboard() {
         })
         .subscribe();
 
+      pendingRefreshInterval = setInterval(refreshPendingTopUps, PENDING_TOP_UP_REFRESH_MS);
+      document.addEventListener("visibilitychange", refreshPendingTopUps);
       fallbackInterval = setInterval(() => {
         fetchRequests(session.access_token, { silent: true });
       }, 5 * 60_000);
@@ -232,6 +264,9 @@ export default function AdminDashboard() {
 
     checkAdmin();
     return () => {
+      controller.abort();
+      clearInterval(pendingRefreshInterval);
+      document.removeEventListener("visibilitychange", refreshPendingTopUps);
       if (fallbackInterval) clearInterval(fallbackInterval);
       if (realtimeChannel) supabase.removeChannel(realtimeChannel);
     };
@@ -434,7 +469,7 @@ export default function AdminDashboard() {
 
         <div className={styles.twoColumnGrid}>
           <section className={styles.panel}>
-            <SectionHeader title="Manual payment history" description="Approved and previously recorded GCash requests." count={approvedRequests.length} />
+            <SectionHeader title="Manual payment history" description="Approved and previously recorded manual transfers." count={approvedRequests.length} />
             {approvedRequests.length === 0 ? (
               <EmptyState title="No approved payments" description="Approved manual payments appear here." />
             ) : (

@@ -1,0 +1,39 @@
+import { artworkExportName } from '@/lib/artworkExport.mjs';
+import { objectProject, errorResponse } from '@/lib/objectLayers/request';
+import { jobStore } from '@/lib/objectLayers/store.mjs';
+import { layerError } from '@/lib/objectLayers/review.mjs';
+import { readRaster, readOwners } from '@/lib/objectLayers/raster.mjs';
+import { buildObjectPsd, buildSheetPsd, buildUpscaledSheetPsd } from '@/lib/objectLayers/photoshop.mjs';
+import { sheetOutputScale } from '@/lib/objectLayers/sheetOutput.mjs';
+
+export const runtime = 'nodejs';
+export const maxDuration = 300;
+
+export async function POST(request) {
+  try {
+    const { project, params } = await objectProject(request);
+    const store = jobStore(), id = params.get('job'), revision = Number(params.get('revision'));
+    const job = store.get(project.id, id);
+    if (job.state !== 'ready' || job.revision !== revision) throw layerError('Save the current review before exporting.', 409);
+    const scale = params.get('resolution') === 'output' ? sheetOutputScale(job) : 1;
+    let buffer = store.cachedExport(project.id, id, revision, scale);
+    if (!buffer) {
+      const assets = store.assets(project.id, id, scale > 1);
+      if (scale > 1) {
+        buffer = await buildUpscaledSheetPsd(assets, scale);
+      } else {
+        const { source, owners, backdrop, parts } = assets;
+        const document = { raster: await readRaster(source), objects: job.objects, review: job.review };
+        buffer = parts ? await buildSheetPsd({ ...document, parts }) :
+          await buildObjectPsd({ ...document, owners: await readOwners(owners), backdrop });
+      }
+      store.cacheExport(project.id, id, revision, buffer, scale);
+    }
+    const filename = artworkExportName(project.name) + '_Object_Layers.psd';
+    return new Response(buffer, { headers: {
+      'Content-Type': 'application/vnd.adobe.photoshop',
+      'Content-Disposition': 'attachment; filename="' + filename + '"',
+      'Content-Length': String(buffer.length),
+    } });
+  } catch (error) { return errorResponse(error); }
+}

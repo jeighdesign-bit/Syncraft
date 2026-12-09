@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { projectRequestStubs } from './helpers/projectRequest.mjs';
 import assert from 'node:assert/strict';
 import { isLocalOpenAiRequest, shouldUseLocalOpenAi, extractLocalOpenAi, localOpenAiCost, localOpenAiSettings, localOpenAiUniversalSize, localOpenAiConfig, validateLocalOpenAiInput } from '../src/lib/localOpenAiExtraction.mjs';
 const dev = { NODE_ENV: 'development', LOCAL_OPENAI_GARMENT_TEST_ENABLED: 'true' };
@@ -46,6 +47,8 @@ test('actual workflow sends the original image and prompt in one 1K High OpenAI 
       assert.equal(init.body.get('quality'), 'high');
       assert.equal(init.body.get('size'), '896x1200');
       assert.equal(init.body.get('n'), '1');
+      assert.equal(init.body.get('stream'), 'true');
+      assert.equal(init.body.get('partial_images'), '0');
       assert.match(init.body.get('prompt'), /KEEP ALL PRINTED ARTWORK/);
       assert.match(init.body.get('prompt'), /buttons, buttonholes, polo placket/);
       assert.match(init.body.get('prompt'), /Remove photographed fabric weave/);
@@ -80,7 +83,7 @@ import sharp from 'sharp';
 import * as resolutionPolicy from '../src/lib/extractionResolution.mjs';
 import * as garmentPrompts from '../src/lib/garmentPromptRules.mjs';
 
-async function routeHarness({ apiKey = '', resolution = '1K', failProvider = false, aspectRatio = '1:1', wrongSize = false, traceType = 'mockup', available = true, sourceFormat = 'png', env = dev } = {}) {
+async function routeHarness({ apiKey = '', resolution = '1K', failProvider = false, providerResponse, aspectRatio = '1:1', wrongSize = false, traceType = 'mockup', available = true, sourceFormat = 'png', env = dev } = {}) {
   const image = await sharp({ create: { width: 1024, height: 1024, channels: 3, background: '#111111' } }).toFormat(sourceFormat).toBuffer();
   const [outputWidth, outputHeight] = localOpenAiSettings(aspectRatio, 'gpt-image-2.5-sunburst', ['1K', '2K', '4K'].includes(resolution) ? resolution : '1K').size.split('x').map(Number);
   const outputImage = wrongSize ? image : await sharp({ create: { width: outputWidth, height: outputHeight, channels: 3, background: '#111111' } }).png().toBuffer();
@@ -103,6 +106,7 @@ async function routeHarness({ apiKey = '', resolution = '1K', failProvider = fal
       assert.equal(args.systemPrompt, undefined);
       assert.deepEqual({ ...args.sourceDimensions }, { width: 1024, height: 1024 });
       if (failProvider) throw new Error('OpenAI rejected the configured API key.');
+      if (providerResponse) return extractLocalOpenAi({ ...args, saveReport: false, fetchImpl: () => providerResponse(outputImage) });
       return { buffer: outputImage, report: { model: args.model, requestId: 'mock-request', estimatedCostUsd: 0.06, usage: { output_tokens: 1756 } } };
     },
     universalUnavailableResponse: () => null, PROJECT_ACCESS: { EDIT: 'edit' }, CREDIT_COST: { trace: 12 },
@@ -116,6 +120,7 @@ async function routeHarness({ apiKey = '', resolution = '1K', failProvider = fal
     garmentExtractionMode: () => 'enhanced', shouldSaveGarmentExtractionServerSide: () => true, snapToAllowedAspectRatio: () => aspectRatio,
     uploadToR2: async buffer => { assert.deepEqual(buffer, outputImage); calls.upload++; return 'https://storage.test/generated.png'; },
   });
+  Object.assign(context, projectRequestStubs(context.adminSupabase));
   const post = vm.runInContext(`${text}\nPOST`, context);
   const url = new URL('/api/trace', env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3000');
   const response = await post(new Request(url, { method: 'POST', headers: { host: url.host, authorization: 'Bearer test-session', 'content-type': 'application/json' }, body: JSON.stringify({ projectId: 'project', step: 1, resolution, garmentProvider: 'openai' }) }));
@@ -169,6 +174,48 @@ test('OpenAI failure uses the existing linked refund without a Nano Banana retry
   assert.equal(result.calls.openai, 1);
   assert.equal(result.calls.fal, 0);
   assert.equal(result.calls.upload, 0);
+});
+
+test('Vela saves the final streamed image and records its usage after split event boundaries', async () => {
+  const usage = { input_tokens_details: { text_tokens: 200, image_tokens: 1000 }, output_tokens: 1756 };
+  const result = await routeHarness({ apiKey: 'test-key', providerResponse: image => {
+    const partial = JSON.stringify({ type: 'image_edit.partial_image', b64_json: 'ignored' });
+    const final = JSON.stringify({ type: 'image_edit.completed', usage, b64_json: image.toString('base64') });
+    const chunks = [': keep-alive\r\n\r', `\ndata: ${partial}\r\n\r\nevent: image_edit.completed\r\ndata: ${final.slice(0, 40)}`,
+      `${final.slice(40)}\r\n`, '\r\n'];
+    return new Response(new ReadableStream({ start(controller) {
+      for (const chunk of chunks) controller.enqueue(Buffer.from(chunk));
+      controller.close();
+    } }), { headers: { 'content-type': 'text/event-stream; charset=utf-8', 'x-request-id': 'stream-request' } });
+  } });
+  assert.equal(result.status, 200);
+  assert.equal(result.calls.openai, 1);
+  assert.equal(result.calls.upload, 1);
+  assert.equal(result.calls.refund, 0);
+  assert.equal(result.calls.receipts[0].providerRequestId, 'stream-request');
+  assert.equal(result.calls.receipts[0].metadata.usage.output_tokens, 1756);
+});
+
+test('Vela refunds incomplete streamed and non-JSON gateway responses without retrying the edit', async () => {
+  for (const [providerResponse, code, message] of [
+    [() => new Response('data: {"type":"image_edit.completed","b64_json":"interrupted', {
+      headers: { 'content-type': 'text/event-stream', 'x-request-id': 'truncated-request' },
+    }), 'LOCAL_OPENAI_RESPONSE_INVALID', /did not return a complete image/],
+    [() => new Response('<html>internal gateway diagnostics</html>', {
+      status: 504, headers: { 'content-type': 'text/html', 'x-request-id': 'gateway-request' },
+    }), 'LOCAL_OPENAI_FAILED', /provider timed out/],
+  ]) {
+    const result = await routeHarness({ apiKey: 'test-key', providerResponse });
+    assert.equal(result.body.code, code);
+    assert.match(result.body.error, message);
+    assert.doesNotMatch(JSON.stringify(result.body), /interrupted|gateway diagnostics|truncated-request|gateway-request/);
+    assert.equal(result.body.refunded, true);
+    assert.equal(result.calls.charge, 1);
+    assert.equal(result.calls.refund, 1);
+    assert.equal(result.calls.openai, 1);
+    assert.equal(result.calls.fal, 0);
+    assert.equal(result.calls.upload, 0);
+  }
 });
 
 

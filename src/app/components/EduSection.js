@@ -21,9 +21,9 @@ const EduSection = memo(function EduSection() {
       <div className={styles.grid}>
         <article className={styles.card}>
           <div className={`${styles.media} ${styles.videoPreview}`}>
-            <video controls playsInline muted preload="none" poster="/videos/garment-extraction-demo-poster.webp" aria-label="Garment Extraction walkthrough">
-              <source src="/videos/garment-extraction-demo.mp4" type="video/mp4" />
-              Your browser does not support this video. <a href="/videos/garment-extraction-demo.mp4">Watch the Garment Extraction demo.</a>
+            <video controls playsInline muted preload="none" src="/videos/ashen-to-republic.mp4"
+              poster="/videos/ashen-to-republic-poster.webp" aria-label="Ashen to Republic garment extraction demo">
+              Your browser does not support this video. <a href="/videos/ashen-to-republic.mp4">Watch the Ashen to Republic demo.</a>
             </video>
           </div>
           <div className={styles.copy}>
@@ -35,12 +35,9 @@ const EduSection = memo(function EduSection() {
 
         <article className={styles.card}>
           <div className={`${styles.media} ${styles.vectorPreview}`}>
-            <div className={styles.vectorArtwork}>
-              <img src="/samples/logo-studio/airplane-penguin-vector.svg" alt="Vectorized airplane logo" width="1024" height="1024" loading="lazy" />
-              <div className={styles.vectorSelection} aria-hidden="true">
-                {Array.from({ length: 8 }, (_, index) => <i key={index} />)}
-              </div>
-            </div>
+            <img className={styles.vectorArtwork} src="/samples/logo-studio/falcon-path-preview.svg"
+              alt="Falcon mascot with square anchor points on its outline and Bézier handles on the crown and beak"
+              width="1340" height="1080" loading="lazy" />
             <span className={styles.vectorBadge}><PenTool size={12} aria-hidden="true" /> SVG</span>
           </div>
           <div className={styles.copy}>

@@ -2,6 +2,7 @@ import { buildLogoPrompt } from './logoStudio.mjs';
 import { logoTextAutoBackground } from './logoTextDirection.mjs';
 import { hasLogoVisualDirection } from './logoVisualDirection.mjs';
 import { STREETWEAR_STYLE } from './logoStyleCapabilities.mjs';
+import { RECRAFT_VECTORIZER } from './recraftVectorizer.mjs';
 
 function colorControls(input) {
   const settings = input.designSettings || {};
@@ -13,12 +14,18 @@ function colorControls(input) {
   return colors.length || background ? { controls: { ...(colors.length ? { colors } : {}), ...(background ? { background_color: background } : {}) } } : {};
 }
 
-export function recraftLogoPlan(input, { image, styleReferences = [] } = {}) {
+export function recraftLogoPlan(input, { image, styleReferences = [], vectorizer = RECRAFT_VECTORIZER } = {}) {
   if (input.operation === 'edit' && input.style !== STREETWEAR_STYLE) throw new Error('AI Edit uses the Nano Banana 2.1 image editing adapter except for Streetwear Lettering.');
   const needsImage = input.operation !== 'generate' || input.mode !== 'text';
   if (needsImage && !image) throw new Error('Select a source image first.');
   if (input.operation === 'vectorize') {
-    return { endpoint: 'images/vectorize', format: 'svg', cost: 0.01, body: { image_url: image } };
+    return {
+      endpoint: vectorizer.endpoint,
+      format: 'svg',
+      model: vectorizer.version,
+      cost: vectorizer.costUsd,
+      body: { image_url: image, version: vectorizer.version },
+    };
   }
   if (input.operation === 'removeBg') {
     return {

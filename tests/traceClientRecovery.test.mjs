@@ -36,3 +36,11 @@ test('a broken browser response gives the same saved-stage recovery advice', asy
   assert.match(h.states[1].step3, /upscale is saved.*Retry Syncraft Vector for free/);
   assert.equal(h.states[0], 'idle');
 });
+
+test('an HTTP 200 with an invalid payload cannot finish the vector stage', async () => {
+  for (const payload of ['<html>Gateway response</html>', 'null', '[]']) {
+    const h = await retryHarness(async () => new Response(payload));
+    assert.equal(h.states[1].step3, 'The server returned an unreadable response.');
+    assert.deepEqual(h.requests, ['/api/trace-step3']);
+  }
+});

@@ -4,6 +4,7 @@ import CreditAmount from '@/components/CreditAmount';
 import { useState } from "react";
 import { ArrowRight, Check } from "lucide-react";
 import { CREDIT_PLANS } from "@/lib/paymentPlans";
+import { TEMPORARY_BANK_QR_ENABLED } from "@/lib/paymentMethods.mjs";
 import { CREDIT_COST } from "@/lib/pricing";
 import CurrencyToggle from "@/components/CurrencyToggle";
 import SectionBadge from "./SectionBadge";
@@ -61,7 +62,7 @@ export default function PricingSection({ isSignedIn, onSelectPlan, compact = fal
               <li><Check size={13} aria-hidden="true" /><span>Or <strong>{plan.generations} standard extractions</strong></span></li>
               <li><Check size={13} aria-hidden="true" /><span>Use credits across creative tools</span></li>
               <li><Check size={13} aria-hidden="true" /><span>Export files in supported workflows</span></li>
-              {plan.key === "tingi" && <li><Check size={13} aria-hidden="true" /><span>PHP only · QR Ph payment</span></li>}
+              {plan.key === "tingi" && <li><Check size={13} aria-hidden="true" /><span>PHP only · {TEMPORARY_BANK_QR_ENABLED ? "GoTyme QR transfer" : "QR Ph payment"}</span></li>}
               {plan.elitePromo && <li className={styles.bonus}><Check size={13} aria-hidden="true" /><span>DesaynScale lifetime image upscaling included</span></li>}
             </ul>
             <button type="button" className={styles.cta} onClick={() => onSelectPlan(plan.key)}>

@@ -3,7 +3,11 @@ import { adminSupabase } from "@/lib/supabase";
 
 export const dynamic = 'force-dynamic'; // Ensures truly real-time updates on every page load
 
+const unavailableStats = () => NextResponse.json({ success: false, totalUsers: 0, avatars: [] });
+
 export async function GET() {
+  if (!adminSupabase) return unavailableStats();
+
   try {
     const { count, error } = await adminSupabase
       .from('profiles')
@@ -11,10 +15,7 @@ export async function GET() {
 
     if (error) {
       console.error("Failed to fetch user stats", error);
-      return NextResponse.json(
-        { success: false, totalUsers: 0, avatars: [] },
-        { status: 200 }
-      );
+      return unavailableStats();
     }
 
     // Prefer recently active accounts, remove duplicate URLs, and return only
@@ -35,9 +36,6 @@ export async function GET() {
     });
   } catch (err) {
     console.error("Failed to fetch user stats", err);
-    return NextResponse.json(
-      { success: false, totalUsers: 0, avatars: [] },
-      { status: 200 }
-    );
+    return unavailableStats();
   }
 }

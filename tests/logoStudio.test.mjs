@@ -8,6 +8,7 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { LOGO_STYLES, LOGO_COST, LOGO_ACTIVE, LOGO_BATCH_LIMIT, logoOperationCost, logoBatchCapacity, validateLogoOperation, buildLogoPrompt, logoReplacementText, publicLogoProject, logoJobTimedOut, logoStudioAssetUrls } from '../src/lib/logoStudio.mjs';
 import { recraftLogoPlan } from '../src/lib/logoRecraft.mjs';
+import { RECRAFT_VECTORIZER_PRO, VECTORIZER_WORKSPACE } from '../src/lib/recraftVectorizer.mjs';
 import { nanoLogoPlan, logoFalFailure } from '../src/lib/logoFal.mjs';
 import { logoUsesNano } from '../src/lib/logoModelRouting.mjs';
 const studioPlan = (input, image) => {
@@ -634,10 +635,10 @@ async function serviceHarness(options = {}) {
   const deps = {
     validateLogoOperation,
     validateLogoSvg: () => {},
-    generateRecraftLogo: async (request, sourceBuffer, sourceFormat, { styleReferenceBuffer } = {}) => {
+    generateRecraftLogo: async (request, sourceBuffer, sourceFormat, { styleReferenceBuffer, vectorizer } = {}) => {
       const image = sourceBuffer ? (sourceFormat === 'svg' && request.operation !== 'removeBg' ? 'data:image/png;base64,cG5n' : request.sourceUrl) : undefined;
       const guides = styleReferenceBuffer ? { references: ['data:image/png;base64,cG5n'], metadata: { role: 'user-style-inspiration', referenceCount: 1 } } : await prepareLogoVisualGuides(request);
-      const plan = recraftLogoPlan({ ...request, sourceFormat }, { image, styleReferences: guides.references });
+      const plan = recraftLogoPlan({ ...request, sourceFormat }, { image, styleReferences: guides.references, vectorizer });
       submissions.push({ endpoint: plan.endpoint, request: { input: plan.body }, sourceBuffer, sourceFormat });
       if (options.providerFailure) throw new Error('Provider failed');
       return { url: 'https://provider.test/result.'+plan.format, format: plan.format,
@@ -645,6 +646,7 @@ async function serviceHarness(options = {}) {
         ...(guides.metadata ? { visualGuideResult: guides.metadata } : {}),
       };
     },
+    RECRAFT_VECTORIZER_PRO, VECTORIZER_WORKSPACE,
     randomUUID: id, planLogoDirections: async (...args) => { if (options.plannerFailure) throw new Error('Planner failed'); const result = await planLogoDirections(args[0], args[1], { env: {} }); if (options.plannerMetadata) result.metadata = options.plannerMetadata; return result; }, compileLogoDirection, LOGO_COMPILER_VERSION, logoCompilerVersion, logoVisualDirection,
     adminSupabase, studioPlan, nanoLogoPlan, logoFalFailure, logoUsesNano, prepareNanoLogoStyleReference: async () => 'data:image/png;base64,cG5n', logoVariationSource, applyLogoVariationStyle, planLogoVariation, compileLogoVariation, LOGO_ACTIVE, LOGO_COST, LOGO_BATCH_LIMIT, logoOperationCost, logoBatchCapacity, buildLogoPrompt, logoReplacementText, logoJobTimedOut, signLogoState, verifyLogoState,
     fitImageLogoToArtboard: async buffer => buffer,
@@ -669,7 +671,7 @@ async function serviceHarness(options = {}) {
     getAllowedProviderHosts: () => ['provider.test'], getAllowedStorageHosts: () => ['storage.test'],
     DEFAULT_MAX_IMAGE_BYTES: 1000, DEFAULT_MAX_SVG_BYTES: 1000,
     fetchWithSSRFProtection: async () => { if (options.fetchFailure) throw new Error('Image unavailable'); return { response: { ok: !options.fetchNotOk }, buffer: Buffer.from(!options.raster ? '<svg><path d="M0 0h1v1z" /></svg>' : 'image') }; },
-    sharp: () => ({ metadata: async () => ({ format: options.imageFormat || 'png' }), resize() { return this; }, png() { return this; }, toBuffer: async () => Buffer.from('png') }),
+    sharp: () => ({ metadata: async () => ({ format: options.imageFormat || 'png', width: 512, height: 768 }), resize() { return this; }, png() { return this; }, toBuffer: async () => Buffer.from('png') }),
     fal: { queue: {
       submit: async (endpoint, request) => { submissions.push({endpoint,request}); if(options.providerFailure) throw options.providerError || new Error('Provider failed'); return { request_id:id() }; },
       status: async (endpoint, request) => { queueReads.push({ stage: 'status', endpoint, request }); if (options.statusOutage) throw new Error('Network offline'); if (options.statusError) throw options.statusError; return { status: options.status || 'COMPLETED' }; },
@@ -678,7 +680,7 @@ async function serviceHarness(options = {}) {
   };
   const source = (await readFile(new URL('../src/lib/logoStudioServer.js', import.meta.url), 'utf8')).replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
   const context = vm.createContext({ ...deps, structuredClone, Buffer, Blob, FormData, AbortSignal, Date, console: { error() {} }, process: { env: { LOGO_TEXT_VISUAL_STYLES: options.visualStyles || '', LOGO_ART_DIRECTION_ENABLED: options.artDirection ? 'true' : 'false', FAL_KEY: options.noFal ? undefined : 'test-only', RECRAFT_API_KEY: options.noRecraft ? undefined : 'test-only', SUPABASE_SERVICE_ROLE_KEY: 'test-signing-secret' } }, fetch: async () => ({ ok: true, json: async () => ({ image: { url: 'https://provider.test/result.svg' } }), headers: new Headers() }) });
-  const service = vm.runInContext(`${source}\n({ accessibleLogoProject, ownedLogoProject, startLogoOperation, startLogoTextBatch, refreshLogoJob, mutateLogoProject })`, context);
+  const service = vm.runInContext(`${source}\n({ accessibleLogoProject, createLogoState, ownedLogoProject, startLogoOperation, startLogoTextBatch, refreshLogoJob, mutateLogoProject })`, context);
   return { service, charges, refunded, submissions, uploads, usages, queueReads, snapshot: () => structuredClone(project), legacyPending: requestId => {
     uploads.length = 0;
     const job = project.canvas_data.jobs.find(job => job.id === requestId);
@@ -1022,7 +1024,14 @@ async function logoRoutes(h, exportRoute = false) {
   const file = exportRoute ? '../src/app/api/logo-studio/export/route.js' : '../src/app/api/logo-studio/route.js';
   const source = (await readFile(new URL(file, import.meta.url), 'utf8')).replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
   return vm.runInNewContext(`${source}\n({ ${exportRoute ? 'POST' : 'GET, POST'} })`, {
-    ...h.service, publicLogoProject, validateLogoOperation, UUID: /^[0-9a-f-]{36}$/i,
+    ...h.service, publicLogoProject, validateLogoOperation, UUID: /^[0-9a-f-]{36}$/i, VECTORIZER_WORKSPACE,
+    isOwnedStorageUrl: url => url.startsWith('https://storage.test/'),
+    adminSupabase: { from: () => ({
+      insert: record => {
+        h.change(project => Object.assign(project, record));
+        return { select: () => ({ single: () => ({ data: h.snapshot() }) }) };
+      },
+    }) },
     PROJECT_ACCESS: { OWNER: 'owner', EDIT: 'edit', VIEW: 'view' },
     authenticateRequest: async request => ({ user: { id: request.headers.get('x-test-user') } }),
     enforceRateLimit: async () => ({ success: true }),
@@ -1034,6 +1043,43 @@ async function logoRoutes(h, exportRoute = false) {
     getAllowedStorageHosts: () => ['storage.test'], DEFAULT_MAX_IMAGE_BYTES: 1000, DEFAULT_MAX_SVG_BYTES: 1000,
   });
 }
+
+test('the Vectorizer workspace stores its import, runs Pro once, and exports its saved SVG', async () => {
+  const h = await serviceHarness();
+  const routes = await logoRoutes(h);
+  const base = 'https://syncraft.test/api/logo-studio';
+  const headers = { 'x-test-user': 'owner' };
+  const post = body => routes.POST(new Request(base, { method: 'POST', headers, body: JSON.stringify(body) }));
+  assert.equal((await post({ action: 'create-vectorizer', sourceUrl: 'https://example.test/other.png' })).status, 400);
+  const sourceUrl = 'https://storage.test/source.png';
+  const created = await post({ action: 'create-vectorizer', name: 'Artwork', sourceUrl });
+  assert.equal(created.status, 200);
+  const { project } = await created.json();
+  const [source] = project.jobs;
+  assert.equal(source.url, sourceUrl);
+  assert.equal(h.snapshot().canvas_data.tool, VECTORIZER_WORKSPACE);
+  assert.equal(h.charges.size, 0);
+  const request = { projectId: project.id, sourceId: source.id, requestId: id(), operation: 'vectorize' };
+  const write = await post(request);
+  assert.equal(write.status, 200);
+  assert.equal((await post(request)).status, 200);
+  assert.equal(h.charges.size, 1);
+  assert.equal([...h.charges.values()][0].amount, LOGO_COST.vectorize);
+  assert.equal(h.submissions.length, 1);
+  assert.equal(h.submissions[0].request.input.version, 'v1_pro');
+  assert.equal(h.usages[0].estimatedCostUsd, 0.04);
+  assert.equal((await post({ ...request, requestId: id(), operation: 'removeBg' })).status, 400);
+  const reopened = await routes.GET(new Request(base + '?id=' + project.id, { headers }));
+  const result = (await reopened.json()).project.jobs.find(job => job.id === request.requestId);
+  assert.equal(result.status, 'succeeded');
+  assert.equal(h.snapshot().original_image_url, sourceUrl);
+  assert.ok(logoStudioAssetUrls(h.snapshot().canvas_data).includes(result.url));
+  const download = await (await logoRoutes(h, true)).POST(new Request(base + '/export', {
+    method: 'POST', headers, body: JSON.stringify({ projectId: project.id, jobId: result.id, format: 'svg' }),
+  }));
+  assert.equal(download.status, 200);
+  assert.match(download.headers.get('Content-Type'), /image\/svg\+xml/);
+});
 
 test('logo routes expose authorized access roles and reject view-only and uninvited writes', async () => {
   for (const [userId, access] of [['owner', 'owner'], ['editor', 'edit'], ['viewer', 'view'], ['uninvited', null]]) {
@@ -1281,9 +1327,10 @@ test('non-Streetwear edits and variations use Nano through utility history in ev
       const job = h.snapshot().canvas_data.jobs.find(item => item.id === request.requestId);
       assert.equal(job.mode, mode);
       assert.equal(job.provider, usesNano ? 'fal' : 'recraft');
-      assert.equal(job.model, usesNano ? 'nano-banana-2.1' : ['edit', 'variations'].includes(operation) ? 'recraftv4_1' : undefined);
+      assert.equal(job.model, usesNano ? 'nano-banana-2.1' : operation === 'vectorize' ? 'v1' : undefined);
       const endpoint = usesNano ? 'google/nano-banana-2.1/edit' : operation === 'removeBg' ? 'images/removeBackground' : operation === 'vectorize' ? 'images/vectorize' : 'images/imageToImage';
       assert.equal(job.endpoint, endpoint);
+      if (operation === 'vectorize') assert.equal(h.submissions[0].request.input.version, 'v1');
       if (usesNano) {
         assert.deepEqual(h.submissions[0].request.input.image_urls, [source.url]);
         assert.equal(job.status, 'queued');
@@ -1294,7 +1341,7 @@ test('non-Streetwear edits and variations use Nano through utility history in ev
       assert.equal(h.submissions.length, 1);
       assert.equal(h.charges.size, 1);
       assert.equal([...h.charges.values()][0].amount, operation === 'variations' ? 6 : operation === 'edit' ? 8 : 2);
-      assert.equal(h.usages[0].estimatedCostUsd, usesNano ? null : ['edit', 'variations'].includes(operation) ? .035 : .01);
+      assert.equal(h.usages[0].estimatedCostUsd, usesNano ? null : .01);
     }
   }
 });

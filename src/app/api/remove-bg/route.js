@@ -5,7 +5,7 @@ import { CREDIT_COST } from "@/lib/pricing";
 import { uploadToR2 } from "@/lib/cloudflare";
 import { DEFAULT_MAX_IMAGE_BYTES, fetchWithSSRFProtection, getAllowedProviderHosts, getAllowedStorageHosts, isOwnedStorageUrl, validateUrlForSSRF } from "@/lib/ssrf";
 import { fal } from "@fal-ai/client";
-import { getProjectAccess, PROJECT_ACCESS } from "@/lib/projectAccess";
+import { authenticateRequest, getProjectAccess, PROJECT_ACCESS, scopedProjectOperation, updateProjectSource } from "@/lib/projectAccess";
 import { universalUnavailableResponse } from "@/lib/universalAvailability.mjs";
 
 export const runtime = 'nodejs';
@@ -18,15 +18,8 @@ export async function POST(request) {
   let isOwnerTest = false;
   try {
     // ─── Auth: verify caller identity server-side ─────────────────────────────
-    const authHeader = request.headers.get('authorization');
-    if (!authHeader) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    }
-    const token = authHeader.replace('Bearer ', '').trim();
-    const { data: { user }, error: authError } = await adminSupabase.auth.getUser(token);
-    if (authError || !user) {
-      return NextResponse.json({ error: 'Unauthorized: invalid session' }, { status: 401 });
-    }
+    const { user } = await authenticateRequest(request);
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     userId = user.id;
     // ─────────────────────────────────────────────────────────────────────────────
 
@@ -68,6 +61,7 @@ export async function POST(request) {
 
     try {
       const charge = await chargeCreditsVerified({
+        idempotencyKey: scopedProjectOperation(request),
         userId: user.id,
         projectId,
         feature: "background_removal",
@@ -165,11 +159,12 @@ export async function POST(request) {
           zip_generated_at: null
         };
 
-    const { error: updateError } = await adminSupabase
+    const save = adminSupabase
       .from('projects')
       .update(updatePayload)
       .eq('id', projectId);
 
+    const { error: updateError } = await updateProjectSource(request, save, project);
     if (updateError) {
       throw new Error("Failed to update project with new image URL");
     }

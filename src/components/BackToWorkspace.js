@@ -4,9 +4,9 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import styles from "./BackToWorkspace.module.css";
 
-export default function BackToWorkspace() {
-  return <Link href="/workspace" className={styles.link}>
+export default function BackToWorkspace({ href = "/workspace", children = "Back to Workspace", onNavigate }) {
+  return <Link href={href} onNavigate={onNavigate} className={styles.link}>
     <ArrowLeft size={15} strokeWidth={1.8} aria-hidden="true" />
-    <span>Back to Workspace</span>
+    <span>{children}</span>
   </Link>;
 }

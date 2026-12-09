@@ -3,8 +3,9 @@ import { adminSupabase } from '@/lib/supabase';
 import { authenticateRequest, PROJECT_ACCESS } from '@/lib/projectAccess';
 import { enforceRateLimit } from '@/lib/rateLimit';
 import { publicLogoProject, validateLogoOperation, UUID } from '@/lib/logoStudio.mjs';
-import { accessibleLogoProject, startLogoOperation, startLogoTextBatch, refreshLogoJob } from '@/lib/logoStudioServer';
-import { createLogoState } from '@/lib/logoStudioServer';
+import { accessibleLogoProject, createLogoState, startLogoOperation, startLogoTextBatch, refreshLogoJob } from '@/lib/logoStudioServer';
+import { isOwnedStorageUrl } from '@/lib/ssrf';
+import { VECTORIZER_WORKSPACE } from '@/lib/recraftVectorizer.mjs';
 
 export const runtime = 'nodejs';
 export const maxDuration = 180;
@@ -44,13 +45,23 @@ export async function POST(request) {
     if (Number(request.headers.get('content-length') || 0) > 16_384) return NextResponse.json({ error: 'Request too large.' }, { status: 413 });
     const body = await request.json();
     if (JSON.stringify(body).length > 16_384) return NextResponse.json({ error: 'Request too large.' }, { status: 413 });
-    if (body.action === 'create') {
-      const name = String(body.name || 'Untitled logo').replace(/<[^>]*>/g, '').trim().slice(0, 100) || 'Untitled logo';
+    if (body.action === 'create' || body.action === 'create-vectorizer') {
+      const isVectorizer = body.action === 'create-vectorizer';
+      const fallbackName = isVectorizer ? 'Untitled artwork' : 'Untitled logo';
+      const name = String(body.name || fallbackName).replace(/<[^>]*>/g, '').trim().slice(0, 100) || fallbackName;
       const id = crypto.randomUUID();
+      const sourceUrl = isVectorizer ? body.sourceUrl : null;
+      if (isVectorizer && (typeof sourceUrl !== 'string' || !isOwnedStorageUrl(sourceUrl, { userId: user.id }))) {
+        throw new Error('Upload an image to your own storage first.');
+      }
+      const jobs = isVectorizer ? [{
+        id: crypto.randomUUID(), operation: 'import', status: 'succeeded', mode: 'image',
+        style: 'minimalist', url: sourceUrl, createdAt: new Date().toISOString(),
+      }] : [];
       const { data, error } = await adminSupabase.from('projects').insert({ id, user_id: user.id, name,
-        trace_type: 'logo', original_image_url: null,
-        canvas_data: createLogoState(user.id, id) }).select('*').single();
-      if (error) throw new Error('Could not create your logo project.');
+        trace_type: 'logo', original_image_url: sourceUrl,
+        canvas_data: createLogoState(user.id, id, jobs, isVectorizer ? VECTORIZER_WORKSPACE : undefined) }).select('*').single();
+      if (error) throw new Error(isVectorizer ? 'Could not create your vectorizer project.' : 'Could not create your logo project.');
       return NextResponse.json({ project: publicLogoProject(data) });
     }
     if (!UUID.test(body.projectId || '')) throw new Error('Invalid project ID.');

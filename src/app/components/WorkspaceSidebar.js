@@ -2,20 +2,24 @@
 
 import CreditAmount from '@/components/CreditAmount';
 import Link from "next/link";
-import { FileText, FolderOpen, Image, ImagePlus, LayoutDashboard, Menu, PenTool, ScanLine, Scissors, Send, Shirt, ShoppingBag } from "lucide-react";
+import { ChevronDown, FileText, FolderOpen, Image, ImagePlus, Layers2, LayoutDashboard, Menu, PenTool, ScanLine, Scissors, Send, Shirt, ShoppingBag, Spline } from "lucide-react";
 import ResponsivePanel from "@/components/ResponsivePanel";
 import AccountCreditMenu from "@/components/AccountCreditMenu";
 import FloatingPromoVideo from "./FloatingPromoVideo";
 import { UNIVERSAL_AVAILABLE, isUniversalTraceType } from "@/lib/universalAvailability.mjs";
+import { pilotEnabled, SEPARATE_ART_TOOL } from "@/lib/objectLayers/review.mjs";
+import { VECTORIZER_WORKSPACE } from "@/lib/recraftVectorizer.mjs";
 import styles from "./WorkspaceSidebar.module.css";
 
 const features = [
   { label: "Garment Extraction", icon: Shirt, action: "garment" },
   { label: "Logo Extraction", icon: PenTool, action: "logo-trace" },
   { label: "Universal Extraction", icon: ScanLine, action: "universal" },
-  { label: "Logo Studio", icon: PenTool, action: "logo" },
+  { label: "Logo Studio", icon: PenTool, action: "logo", isNew: true },
   { label: "Image Upscaling", icon: Image, action: "upscale" },
   { label: "Background Removal", icon: Scissors, action: "background" },
+  { label: "Vectorizer", icon: Spline, action: VECTORIZER_WORKSPACE, isNew: true },
+  ...(pilotEnabled ? [{ label: "Separate Art", icon: Layers2, action: SEPARATE_ART_TOOL, isNew: true }] : []),
 ];
 
 export default function WorkspaceSidebar({ onOpenFeature, onOpenCommunity, user, credits, onOpenTopUp, onSignOut, disabled = false, withoutHeader = false }) {
@@ -30,29 +34,32 @@ export default function WorkspaceSidebar({ onOpenFeature, onOpenCommunity, user,
           <LayoutDashboard size={17} strokeWidth={1.8} aria-hidden="true" />
           <span>Dashboard</span>
         </Link>
-        <div className={styles.sectionButton}>
-          <FolderOpen size={17} strokeWidth={1.8} aria-hidden="true" />
-          <span>Workspace</span>
-        </div>
-        <div className={styles.featureList}>
-          {features.map(({ label, icon: Icon, action }) => {
-            const unavailable = !UNIVERSAL_AVAILABLE && isUniversalTraceType(action);
-            return (
-            <button
-              type="button"
-              key={label}
-              className={`${styles.featureButton}${unavailable ? ` ${styles.unavailableButton}` : ""}`}
-              onClick={() => { if (disabled || unavailable) return; close(); onOpenFeature(action); }}
-              disabled={disabled || unavailable}
-            >
-              <Icon size={17} strokeWidth={1.65} aria-hidden="true" />
-              <span>{label}</span>
-              {unavailable && <span className={styles.unavailableBadge}>Unavailable</span>}
-              {action === "logo" && <span className={styles.newBadge}>NEW</span>}
-            </button>
-            );
-          })}
-        </div>
+        <details open className={styles.workspaceSection}>
+          <summary className={styles.sectionButton}>
+            <FolderOpen size={17} strokeWidth={1.8} aria-hidden="true" />
+            <span>Workspace</span>
+            <ChevronDown size={14} strokeWidth={1.8} className={styles.sectionChevron} aria-hidden="true" />
+          </summary>
+          <div className={styles.featureList}>
+            {features.map(({ label, icon: Icon, action, isNew }) => {
+              const unavailable = !UNIVERSAL_AVAILABLE && isUniversalTraceType(action);
+              return (
+                <button
+                  type="button"
+                  key={label}
+                  className={`${styles.featureButton}${unavailable ? ` ${styles.unavailableButton}` : ""}`}
+                  onClick={() => { if (disabled || unavailable) return; close(); onOpenFeature(action); }}
+                  disabled={disabled || unavailable}
+                >
+                  <Icon size={17} strokeWidth={1.65} aria-hidden="true" />
+                  <span>{label}</span>
+                  {unavailable && <span className={styles.unavailableBadge}>Unavailable</span>}
+                  {isNew && <span className={styles.newBadge}>NEW</span>}
+                </button>
+              );
+            })}
+          </div>
+        </details>
         <div className={styles.accountLinks} aria-label="More workspace links">
           <button type="button" className={styles.accountLink} aria-haspopup="dialog" disabled={disabled} onClick={() => { close(); onOpenCommunity(); }}><ImagePlus size={17} aria-hidden="true" />Submit Your Logo</button>
           <Link href="/store" className={styles.accountLink}><ShoppingBag size={17} aria-hidden="true" />Store</Link>

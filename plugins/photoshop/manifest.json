@@ -1,0 +1,23 @@
+{
+  "manifestVersion": 5,
+  "id": "com.syncraftech.photoshop.independent",
+  "name": "Syncraft",
+  "version": "0.1.0",
+  "main": "index.html",
+  "host": { "app": "PS", "minVersion": "26.0.0", "data": { "apiVersion": 2 } },
+  "entrypoints": [
+    {
+      "type": "panel",
+      "id": "syncraft",
+      "label": { "default": "Syncraft" },
+      "minimumSize": { "width": 300, "height": 440 },
+      "preferredDockedSize": { "width": 350, "height": 660 },
+      "preferredFloatingSize": { "width": 385, "height": 690 }
+    }
+  ],
+  "requiredPermissions": {
+    "network": { "domains": ["https://syncraftech.com", "https://www.syncraftech.com", "https://*.r2.cloudflarestorage.com"] },
+    "localFileSystem": "request",
+    "launchProcess": { "schemes": ["https"] }
+  }
+}

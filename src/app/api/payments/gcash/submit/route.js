@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { MANUAL_PAYMENT_HISTORY_STATUSES } from "@/lib/paymentApprovalRules.mjs";
 import { adminSupabase } from "@/lib/supabase";
 import { getCreditPlan } from "@/lib/paymentPlans";
-import { MANUAL_GCASH_ENABLED } from "@/lib/paymentMethods.mjs";
+import { TEMPORARY_BANK_QR_ENABLED } from "@/lib/paymentMethods.mjs";
 import { enforceRateLimit } from "@/lib/rateLimit";
 
 export const runtime = "nodejs";
@@ -13,10 +13,22 @@ function normalizeReference(value) {
   return String(value || "").replace(/\s+/g, "").trim();
 }
 
+function isReceiptUrl(value, userId) {
+  try {
+    const url = new URL(value);
+    const storageOrigin = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).origin;
+    const receiptPath = `/storage/v1/object/public/payment_proofs/proof_${userId}_`;
+    return url.origin === storageOrigin && url.pathname.startsWith(receiptPath)
+      && /^\d+\.(png|jpg|webp)$/.test(url.pathname.slice(receiptPath.length));
+  } catch {
+    return false;
+  }
+}
+
 export async function POST(request) {
-  if (!MANUAL_GCASH_ENABLED) {
+  if (!TEMPORARY_BANK_QR_ENABLED) {
     return NextResponse.json(
-      { error: "Manual GCash submissions are currently disabled. Please use QR Ph or card checkout for automatic crediting." },
+      { error: "GoTyme QR submissions are closed. If you already paid, contact support with your receipt." },
       { status: 410 }
     );
   }
@@ -49,8 +61,14 @@ export async function POST(request) {
     if (!plan) {
       return NextResponse.json({ error: "Invalid plan" }, { status: 400 });
     }
-    if (!normalizedReference || !proofUrl) {
-      return NextResponse.json({ error: "Missing GCash number/reference or proof of payment." }, { status: 400 });
+    if (!user.email) {
+      return NextResponse.json({ error: "Sign in with your Syncraft account email to submit payment." }, { status: 400 });
+    }
+    if (!isReceiptUrl(proofUrl, user.id)) {
+      return NextResponse.json({ error: "Upload your payment receipt." }, { status: 400 });
+    }
+    if (normalizedReference.length > 100) {
+      return NextResponse.json({ error: "Invalid transaction reference." }, { status: 400 });
     }
 
     const { data: pendingRequest, error: pendingErr } = await adminSupabase
@@ -67,42 +85,32 @@ export async function POST(request) {
 
     if (pendingRequest) {
       return NextResponse.json(
-        { error: "You already have a pending GCash request. Please wait for admin review before submitting again." },
+        { error: "You already have a payment pending review. Please wait for verification." },
         { status: 409 }
       );
     }
 
-    // Only perform duplicate reference check if the reference number does NOT look like a phone number.
-    // Many users mistakenly enter their 11-digit phone number (e.g., 09xxxxxxxxx) instead of the 13-digit GCash ref.
-    // If we block them for reusing their phone number, they can never top up again.
-    const isPhoneLike = normalizedReference.length <= 11 || normalizedReference.startsWith("09") || normalizedReference.startsWith("+63");
+    const since = new Date(Date.now() - MANUAL_BLOCK_DAYS * 24 * 60 * 60_000).toISOString();
+    const { data: duplicateApproved, error: duplicateErr } = await adminSupabase
+      .from("payment_requests")
+      .select("id")
+      .eq("user_id", user.id)
+      .in("status", MANUAL_PAYMENT_HISTORY_STATUSES)
+      .eq(normalizedReference ? "reference_number" : "proof_url", normalizedReference || proofUrl)
+      .gte("created_at", since)
+      .limit(1)
+      .maybeSingle();
 
-    if (!isPhoneLike) {
-      const since = new Date(Date.now() - MANUAL_BLOCK_DAYS * 24 * 60 * 60_000).toISOString();
-      const { data: duplicateApproved, error: duplicateErr } = await adminSupabase
-        .from("payment_requests")
-        .select("id, created_at")
-        .eq("user_id", user.id)
-        .in("status", MANUAL_PAYMENT_HISTORY_STATUSES)
-        .eq("reference_number", normalizedReference)
-        .gte("created_at", since)
-        .limit(1)
-        .maybeSingle();
+    if (duplicateErr) {
+      console.error("[Bank QR Submit] Duplicate payment check failed:", duplicateErr);
+      return NextResponse.json({ error: "Failed to check for an existing payment." }, { status: 500 });
+    }
 
-      if (duplicateErr) {
-        console.error("[GCash Submit] Duplicate reference check failed:", duplicateErr);
-        return NextResponse.json({ error: "Failed to verify payment reference." }, { status: 500 });
-      }
-
-      if (duplicateApproved) {
-        return NextResponse.json(
-          {
-            error: "This GCash reference was already approved and your credits have been added. Please check your balance. If you believe this is wrong, contact support.",
-            alreadyApproved: true,
-          },
-          { status: 409 }
-        );
-      }
+    if (duplicateApproved) {
+      return NextResponse.json(
+        { error: "This payment has already been reviewed. Check your balance or contact support with your receipt." },
+        { status: 409 }
+      );
     }
 
     const { error: insertErr } = await adminSupabase.from("payment_requests").insert({

@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 import styles from './Select.module.css';
 
-export default function Select({ value, onChange, children, disabled, compact = false, portal = false, portalAnchorRef, menuPlacement = 'bottom', id: triggerId, displayLabel, renderOption, 'aria-label': label = 'Choose an option', 'aria-describedby': describedBy }) {
+export default function Select({ value, onChange, children, disabled, compact = false, portal = false, portalAnchorRef, menuPlacement = 'bottom', menuHeading, id: triggerId, displayLabel, renderOption, 'aria-label': label = 'Choose an option', 'aria-describedby': describedBy }) {
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [anchor, setAnchor] = useState(null);
@@ -75,6 +75,7 @@ export default function Select({ value, onChange, children, disabled, compact = 
       }
       if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(active); }
     }}>
+      {menuHeading && <div className={styles.menuHeading} title={menuHeading}>{menuHeading}</div>}
       {options.map((option, index) => <div id={`${id}-${index}`} data-option-index={index} key={option.value} role="option" aria-selected={value === option.value} aria-disabled={option.disabled || undefined} title={option.title} className={`${styles.option} ${active === index ? styles.active : ''}`} onPointerMove={() => { if (!option.disabled) setActive(index); }} onClick={() => choose(index)}>
         <span>{renderOption ? renderOption(option) : option.label}</span>{value === option.value && <Check size={15} aria-hidden="true" />}
       </div>)}

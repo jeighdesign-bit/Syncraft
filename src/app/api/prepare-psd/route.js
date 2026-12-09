@@ -10,7 +10,7 @@ import {
   getAllowedStorageHosts,
   isOwnedStorageUrl,
 } from "@/lib/ssrf";
-import { getProjectAccess, PROJECT_ACCESS } from "@/lib/projectAccess";
+import { authenticateRequest, getProjectAccess, PROJECT_ACCESS } from "@/lib/projectAccess";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -36,16 +36,8 @@ export async function POST(request) {
       return NextResponse.json({ error: "PSD export is not configured on this server." }, { status: 503 });
     }
 
-    const authHeader = request.headers.get("authorization");
-    if (!authHeader) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    const token = authHeader.replace("Bearer ", "").trim();
-    const { data: { user }, error: authError } = await adminSupabase.auth.getUser(token);
-    if (authError || !user) {
-      return NextResponse.json({ error: "Unauthorized: invalid session" }, { status: 401 });
-    }
+    const { user } = await authenticateRequest(request);
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const payload = await request.json();
     projectId = typeof payload?.projectId === "string" ? payload.projectId.trim() : "";

@@ -14,9 +14,12 @@ import { fetchWithAuthRetry, uploadImageToStorage } from "@/utils/uploadClient";
 import { trackEvent } from "@/lib/analytics.mjs";
 import { readApiResponse } from "@/lib/apiResponse.mjs";
 import { CREDIT_PLANS } from "@/lib/paymentPlans";
+import { pilotEnabled, SEPARATE_ART_TOOL } from "@/lib/objectLayers/review.mjs";
+import { VECTORIZER_WORKSPACE } from "@/lib/recraftVectorizer.mjs";
+import { MAX_DIRECT_UPLOAD_BYTES } from "@/lib/uploadPolicy.mjs";
 import { UNIVERSAL_AVAILABLE, UNIVERSAL_UNAVAILABLE_MESSAGE, isUniversalTraceType } from "@/lib/universalAvailability.mjs";
 
-import { ImageIcon, Trash2, Loader2, Scissors, Upload, ArrowRight } from "lucide-react";
+import { ImageIcon, Trash2, Loader2, Scissors, ArrowRight } from "lucide-react";
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
 import "../globals.css";
@@ -27,6 +30,7 @@ import TopUpModal from "@/components/TopUpModal";
 import LoginModal from "./LoginModal";
 import NewProjectModal from "./NewProjectModal";
 import WorkspaceSidebar from "./WorkspaceSidebar";
+import WorkspaceUploadCard from "./WorkspaceUploadCard";
 import WorkspaceRightPanel from "./WorkspaceRightPanel";
 import LogoStudioIcon from "@/components/LogoStudioIcon";
 import OnboardingModal from "./OnboardingModal";
@@ -42,7 +46,8 @@ import SectionBadge from "./SectionBadge";
 import WhySyncraft from "./WhySyncraft";
 import CommunityShowcase from "./CommunityShowcase";
 import CommunitySubmissionModal from "../community/CommunitySubmissionModal";
-import VelaAnnouncement from "./LogoStudioAnnouncement";
+import ToolAnnouncement from "./LogoStudioAnnouncement";
+import { getSignInDestination } from "@/lib/authNavigation.mjs";
 
 const landingNavItems = [
   { id: "how-it-works", label: "How It Works" },
@@ -61,6 +66,7 @@ const landingScrollSectionIds = [
 // Originals are resized to a 2048px JPEG before upload. This limit protects
 // browser memory while allowing modern phone/camera files larger than 10MB.
 const MAX_SOURCE_IMAGE_MB = 25;
+const VECTORIZER_FILE_TYPES = ["image/png", "image/jpeg", "image/webp"];
 
 const featuredTools = [
   "Garment Extraction",
@@ -141,7 +147,7 @@ function SocialIcon({ name }) {
   );
 }
 
-export default function StartScreen({ workspaceRoute = false, initialUser = null }) {
+export default function StartScreen({ workspaceRoute = false, initialUser = null, sessionPending = false }) {
   const router = useRouter();
   const supabase = createClient();
   const fileInputRef = useRef(null);
@@ -149,13 +155,14 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
   const extractionCategoryRef = useRef(null);
   const upscaleInputRef = useRef(null);
   const bgRemoveInputRef = useRef(null);
+  const vectorizerInputRef = useRef(null);
   const containerRef = useRef(null);
 
   // ─── Data State ─────────────────────────────────────────────────────────────
   const [recentProjects, setRecentProjects] = useState([]);
   const [isLoadingProjects, setIsLoadingProjects] = useState(true);
   const [user, setUser] = useState(initialUser);
-  const isWorkspace = workspaceRoute && Boolean(user);
+  const isWorkspace = workspaceRoute && (sessionPending || Boolean(user));
   const [isCheckingSession, setIsCheckingSession] = useState(!workspaceRoute);
   const [credits, setCredits] = useState(0);
 
@@ -276,10 +283,22 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
   }, [isCheckingSession, workspaceRoute]);
 
   useEffect(() => {
+    if (sessionPending) return;
     let cancelled = false;
-    if (!workspaceRoute && new URLSearchParams(window.location.search).get("error") === "auth-unavailable") {
-      toast.error("Could not connect to the login service. Your account is still saved. Please try again shortly.");
-      window.history.replaceState({}, "", window.location.pathname);
+    const url = new URL(window.location.href);
+    const loginError = url.searchParams.get("error");
+    if (!workspaceRoute && (loginError === "auth-failed" || loginError === "auth-unavailable")) {
+      const networkError = loginError === "auth-unavailable" || url.searchParams.get("reason") === "auth-network-error";
+      const destination = getSignInDestination(url.origin, url.searchParams.get("next"));
+      setLoginReturnTo(destination.pathname + destination.search + destination.hash);
+      setShowLoginModal(true);
+      toast.error(networkError
+        ? "Could not reach the sign-in service. Check your connection and try again."
+        : "Could not finish signing in. Please try again.");
+      url.searchParams.delete("error");
+      url.searchParams.delete("reason");
+      url.searchParams.delete("next");
+      window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
     }
     const fetchSession = async () => {
       try {
@@ -316,7 +335,7 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
       subscription.unsubscribe();
       window.removeEventListener("dragover", handleGlobalDragOver);
     };
-  }, [workspaceRoute, initialUser?.id]);
+  }, [workspaceRoute, initialUser?.id, sessionPending]);
 
   useEffect(() => {
     if (!user?.id) {
@@ -353,11 +372,18 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
   // Handle Return from Online Payments (PayMongo QR Ph / Dodo / Polar)
   useEffect(() => {
     if (typeof window === "undefined") return;
+    if (sessionPending) return;
     const params = new URLSearchParams(window.location.search);
     const topupStatus = params.get("topup");
     if (!topupStatus) return;
 
-    if (["paymongo-return", "dodo-return", "polar-return"].includes(topupStatus)) {
+    if (topupStatus === "open" && workspaceRoute && user?.id) {
+      setTopUpInitialStep(1);
+      setShowTopUpModal(true);
+      const url = new URL(window.location.href);
+      url.searchParams.delete("topup");
+      window.history.replaceState({}, document.title, url.pathname + url.search + url.hash);
+    } else if (["paymongo-return", "dodo-return", "polar-return"].includes(topupStatus)) {
       trackEvent("checkout_return", { payment_provider: topupStatus.split("-")[0] });
       toast.success("Payment completed! Your credits are being credited.");
       if (workspaceRoute && user?.id) fetchCredits(user.id);
@@ -367,7 +393,7 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
       toast.info("Payment checkout was cancelled.");
       window.history.replaceState({}, document.title, window.location.pathname);
     }
-  }, [user]);
+  }, [user, workspaceRoute, sessionPending]);
 
   // Reactive credits sync without page reload
   useEffect(() => {
@@ -378,29 +404,43 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
     return () => window.removeEventListener("syncraft:credits-updated", handleCreditsUpdate);
   }, [user]);
 
-  // Fetch Public Stats — re-fetch whenever user returns to this tab/page
   useEffect(() => {
-    const fetchStats = () => {
-      fetch(`/api/public-stats?t=${Date.now()}`)
-        .then(res => res.json())
-        .then(data => {
-          if (data.success) {
-            setPublicStats({ totalUsers: data.totalUsers, avatars: data.avatars || [] });
-          }
-        })
-        .catch(console.error);
+    const controller = new AbortController();
+    let isFetching = false;
+
+    const fetchStats = async () => {
+      if (isFetching) return;
+      isFetching = true;
+
+      try {
+        const response = await fetch("/api/public-stats", {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!response.ok) return;
+
+        const data = await response.json();
+        if (!controller.signal.aborted && data?.success) {
+          setPublicStats({ totalUsers: data.totalUsers, avatars: data.avatars || [] });
+        }
+      } catch {
+        // Keep the last successful count when the optional stats request fails.
+      } finally {
+        isFetching = false;
+      }
     };
 
-    fetchStats(); // initial load
-
-    // Re-fetch when user switches back to this tab (catches new sign-ups immediately)
     const handleVisibility = () => { if (document.visibilityState === "visible") fetchStats(); };
+    fetchStats();
     document.addEventListener("visibilitychange", handleVisibility);
-    window.addEventListener("focus", fetchStats);
+    window.addEventListener("focus", handleVisibility);
+    window.addEventListener("online", handleVisibility);
 
     return () => {
+      controller.abort();
       document.removeEventListener("visibilitychange", handleVisibility);
-      window.removeEventListener("focus", fetchStats);
+      window.removeEventListener("focus", handleVisibility);
+      window.removeEventListener("online", handleVisibility);
     };
   }, []);
 
@@ -433,20 +473,7 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
     setShowLoginModal(true);
   };
 
-  const handleOpenWorkspace = async () => {
-    try {
-      const { data: { user: verifiedUser }, error } = await supabase.auth.getUser();
-      if (error && (error.status >= 500 || error.name === "AuthRetryableFetchError")) {
-        toast.error("Could not check your login. Please try again shortly.");
-        return;
-      }
-      if (!verifiedUser) { setUser(null); setShowLoginModal(true); return; }
-      // A full request avoids reusing a prefetched signed-out redirect.
-      window.location.assign("/workspace");
-    } catch {
-      toast.error("Could not check your login. Please try again shortly.");
-    }
-  };
+  const handleOpenWorkspace = () => window.location.assign("/workspace");
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
@@ -522,12 +549,21 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
     if (!file || !file.type.startsWith("image/")) return;
 
     const finalTraceType = isBgRemover ? "bg_remover" : (mobileTraceType || modalTraceType);
+    const isVectorizer = finalTraceType === VECTORIZER_WORKSPACE;
     if (!UNIVERSAL_AVAILABLE && isUniversalTraceType(finalTraceType)) {
       toast.error(UNIVERSAL_UNAVAILABLE_MESSAGE);
       return;
     }
 
-    const maxSizeInMB = MAX_SOURCE_IMAGE_MB;
+    if (isVectorizer && !VECTORIZER_FILE_TYPES.includes(file.type)) {
+      toast.error("Choose a PNG, JPG, or WebP image.");
+      return;
+    }
+    if (isVectorizer && file.size === 0) {
+      toast.error("Choose an image that is not empty.");
+      return;
+    }
+    const maxSizeInMB = isVectorizer ? MAX_DIRECT_UPLOAD_BYTES / (1024 * 1024) : MAX_SOURCE_IMAGE_MB;
     if (file.size > maxSizeInMB * 1024 * 1024) {
       trackEvent("upload_failure", { tool: finalTraceType, reason: "file_too_large" });
       toast.error(`File is too large! Maximum allowed size is ${maxSizeInMB}MB.`);
@@ -542,10 +578,12 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
     try {
       // 1. Compress Image
       let fileToUpload = file;
-      try {
-        fileToUpload = await compressImageClientSide(file, 2048, 0.85); // 2048px max, 85% quality
-      } catch (compressErr) {
-        console.warn("Compression failed, uploading original:", compressErr);
+      if (!isVectorizer) {
+        try {
+          fileToUpload = await compressImageClientSide(file, 2048, 0.85); // 2048px max, 85% quality
+        } catch (compressErr) {
+          console.warn("Compression failed, uploading original:", compressErr);
+        }
       }
 
       const sessionRes = await supabase.auth.getSession();
@@ -556,12 +594,16 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
 
       const isUpscale = finalTraceType === "upscale";
 
-      const uploadResult = await fetchWithAuthRetry("/api/upload", {
+      const uploadResult = await fetchWithAuthRetry(isVectorizer ? "/api/logo-studio" : "/api/upload", {
         method: "POST",
         headers: {
           "Content-Type": "application/json"
         },
-        body: JSON.stringify({
+        body: JSON.stringify(isVectorizer ? {
+          action: "create-vectorizer",
+          sourceUrl: uploadedImageUrl,
+          name: file.name.replace(/\.[^/.]+$/, ""),
+        } : {
           imageUrl: uploadedImageUrl,
           projectName: (isBgRemover || isUpscale)
             ? file.name.replace(/\.[^/.]+$/, "")
@@ -573,15 +615,18 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
       const response = uploadResult.response;
 
       const data = await readApiResponse(response, "Project creation is temporarily unavailable. Please try again shortly.");
-      if (!response.ok) throw new Error(data.details || data.error || "Project creation failed");
+      const projectId = isVectorizer ? data.project?.id : data.projectId;
+      if (!response.ok || !projectId) throw new Error(data.details || data.error || "Project creation failed");
 
       trackEvent("tool_selected", { tool: finalTraceType });
       trackEvent("upload_complete", { tool: finalTraceType });
 
-      if (isBgRemover) {
-        router.push(`/bg-remover/${data.projectId}`);
+      if (isVectorizer) {
+        router.push(`/workspace/vectorizer?project=${encodeURIComponent(projectId)}`);
+      } else if (isBgRemover) {
+        router.push(`/bg-remover/${projectId}`);
       } else {
-        router.push(`/workspace/${data.projectId}`);
+        router.push(`/workspace/${projectId}`);
       }
     } catch (error) {
       trackEvent("upload_failure", {
@@ -718,7 +763,7 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
           withoutHeader={workspaceRoute}
           disabled={isUploading}
           user={user}
-          credits={credits}
+          credits={sessionPending ? null : credits}
           onOpenTopUp={() => {
             setSelectedPricingPlan("pro");
             setTopUpInitialStep(1);
@@ -731,6 +776,14 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
               return;
             }
             if (action === "logo") router.push("/logo-studio");
+            else if (action === VECTORIZER_WORKSPACE) {
+              if (user) vectorizerInputRef.current?.click();
+              else setShowLoginModal(true);
+            }
+            else if (action === SEPARATE_ART_TOOL) {
+              if (user) router.push("/workspace/separate-art");
+              else setShowLoginModal(true);
+            }
             else if (action === "upscale") upscaleInputRef.current?.click();
             else if (action === "background") bgRemoveInputRef.current?.click();
             else {
@@ -741,13 +794,13 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
         />
       )}
 
-      {user && workspaceRoute && <WorkspaceRightPanel />}
+      {isWorkspace && <WorkspaceRightPanel />}
       {isWorkspace && <div className="workspace-mobile-heading"><img src="/logo.svg" alt="Syncraft" width="112" height="20" /></div>}
 
       {/* FULL WIDTH HERO SECTION */}
-      <div className="home-hero-backdrop" style={{ position: "relative", backgroundColor: "#1a1a1a", backgroundImage: isWorkspace ? "radial-gradient(rgba(255, 255, 255, 0.12) 1.5px, transparent 1.5px)" : "radial-gradient(ellipse at 50% 78%, rgba(255, 184, 45, 0.16) 0%, rgba(255, 184, 45, 0.075) 30%, transparent 64%), radial-gradient(rgba(255, 255, 255, 0.12) 1.5px, transparent 1.5px)", backgroundSize: isWorkspace ? "24px 24px" : "100% 100%, 24px 24px", backgroundPosition: isWorkspace ? "0 0" : "center, 0 0", backgroundRepeat: isWorkspace ? "repeat" : "no-repeat, repeat", paddingTop: isWorkspace ? "100px" : "22px", paddingBottom: isWorkspace ? "40px" : "48px", color: "#fff" }}>
+      <div className="home-hero-backdrop">
         <div className={isWorkspace ? "workspace-announcement" : undefined}>
-        <VelaAnnouncement />
+        <ToolAnnouncement separateArt={isWorkspace && pilotEnabled} />
         </div>
         <div className="home-hero-content" style={isWorkspace ? undefined : { maxWidth: "1200px", margin: "0 auto", padding: "0 20px", position: "relative", zIndex: 2 }}>
 
@@ -787,34 +840,16 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
                 </button>
               </div>
 
-              <div
+              <WorkspaceUploadCard
                 id="syncraft-upload"
-                className="workspace-upload"
-                onDragOver={(event) => { event.preventDefault(); event.stopPropagation(); }}
-                onDrop={(event) => {
-                  event.preventDefault();
+                busy={isUploading}
+                onChoose={(event) => {
                   event.stopPropagation();
-                  if (!isUploading && event.dataTransfer.files?.length > 0) openModalWithFile(event.dataTransfer.files[0]);
+                  if (!user) { setShowLoginModal(true); return; }
+                  fileInputRef.current?.click();
                 }}
-              >
-                <button
-                  type="button"
-                  className="workspace-upload__drop"
-                  disabled={isUploading}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    if (!user) { setShowLoginModal(true); return; }
-                    fileInputRef.current?.click();
-                  }}
-                >
-                  <span className="workspace-upload__icon" aria-hidden="true">
-                    {isUploading ? <Loader2 size={24} className="animate-spin" /> : <Upload size={24} strokeWidth={1.6} />}
-                  </span>
-                  <span className="workspace-upload__title">{isUploading ? "Preparing your image…" : "Upload your image"}</span>
-                  <span className="workspace-upload__hint">{isUploading ? "Opening your workspace shortly" : <>Drag it here, or <span className="workspace-upload__browse">browse files <span aria-hidden="true">↗</span></span></>}</span>
-                  {!isUploading && <span className="workspace-upload__formats">PNG · JPG · WEBP</span>}
-                </button>
-              </div>
+                onFile={openModalWithFile}
+              />
                 </>
               ) : (
                 <div className="guest-hero-lead">
@@ -860,14 +895,24 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
               <div className="hero-right" style={{ width: "100%" }}>
                 <RecentProjects
                   user={user}
-                  isLoadingProjects={isLoadingProjects}
+                  isLoadingProjects={sessionPending || isLoadingProjects}
                   recentProjects={recentProjects}
                   editingId={editingId}
                   editValue={editValue}
                   setEditValue={setEditValue}
                   openMenuId={openMenuId}
                   setOpenMenuId={setOpenMenuId}
-                  onNavigate={(proj) => router.push(proj.canvas_data?.tool === 'logo_studio' ? `/logo-studio/${proj.id}` : proj.trace_type === 'bg_remover' ? `/bg-remover/${proj.id}` : `/workspace/${proj.id}`)}
+                  onNavigate={(proj) => {
+                    if (proj.canvas_data?.tool === VECTORIZER_WORKSPACE) {
+                      router.push(`/workspace/vectorizer?project=${encodeURIComponent(proj.id)}`);
+                      return;
+                    }
+                    if (pilotEnabled && proj.canvas_data?.tool === SEPARATE_ART_TOOL) {
+                      router.push(`/workspace/${proj.id}/layers`);
+                      return;
+                    }
+                    router.push(proj.canvas_data?.tool === 'logo_studio' ? `/logo-studio/${proj.id}` : proj.trace_type === 'bg_remover' ? `/bg-remover/${proj.id}` : `/workspace/${proj.id}`);
+                  }}
                   onStartEditing={(e, proj) => { e.stopPropagation(); setOpenMenuId(null); setEditingId(proj.id); setEditValue(proj.name); }}
                   onCancelEditing={(e) => { e.stopPropagation(); setEditingId(null); }}
                   onSaveRename={saveRename}
@@ -917,6 +962,11 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
         <input type="file" ref={extractionInputRef} onChange={(e) => { openExtractionWithFile(e.target.files[0]); e.target.value = ""; }} accept="image/*" style={{ display: "none" }} />
         <input type="file" ref={upscaleInputRef} onChange={(e) => { if (e.target.files[0]) handleFileUpload(e.target.files[0], false, "upscale"); e.target.value = ""; }} accept="image/*" style={{ display: "none" }} />
         <input type="file" ref={bgRemoveInputRef} onChange={(e) => { if (e.target.files[0]) handleFileUpload(e.target.files[0], true); e.target.value = ""; }} accept="image/*" style={{ display: "none" }} />
+        <input type="file" ref={vectorizerInputRef} aria-label="Upload image for Vectorizer" accept={VECTORIZER_FILE_TYPES.join(",")} hidden onChange={event => {
+          const file = event.target.files[0];
+          event.target.value = "";
+          if (file) void handleFileUpload(file, false, VECTORIZER_WORKSPACE);
+        }} />
 
         {/* ─── Modals ────────────────────────────────────────────────────────── */}
         {showCommunityModal && <CommunitySubmissionModal onClose={() => setShowCommunityModal(false)} returnTo={workspaceRoute ? '/workspace?community=submit' : '/?community=submit'} />}

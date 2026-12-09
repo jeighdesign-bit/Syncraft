@@ -27,7 +27,7 @@ test('QR expiry uses the provider timestamp and fails closed for an unknown expi
 async function checkoutHarness(kind, options = {}) {
   let now = epoch, timerId = 0, stateIndex = 0, refIndex = 0, effectIndex = 0;
   let dirty = true, tree, providerStatus = 'pending', generation = 0, paidCalls = 0;
-  const timers = new Map(), states = [], refs = [], effects = [], pending = [], requests = [];
+  const timers = new Map(), states = [], refs = [], effects = [], pending = [], requests = [], errors = [];
   const events = () => {
     const handlers = new Map();
     return {
@@ -59,16 +59,28 @@ async function checkoutHarness(kind, options = {}) {
   };
   const jsx = (type, props) => ({ type, props });
   const empty = { __esModule: true, default: () => null };
-  const supabase = { auth: { getSession: async () => ({ data: { session: { access_token: 'test-token' } } }) } };
+  const pendingPayment = {
+    select: () => pendingPayment, eq: () => pendingPayment, limit: () => pendingPayment,
+    abortSignal: () => pendingPayment,
+    maybeSingle: async () => ({ data: options.pendingPayment ? { id: 'pending-payment' } : null }),
+  };
+  const supabase = {
+    auth: { getSession: async () => ({ data: { session: { access_token: 'test-token' } } }) },
+    from: () => pendingPayment,
+    storage: { from: () => ({
+      upload: async () => ({}),
+      getPublicUrl: () => ({ data: { publicUrl: 'https://example.com/test-receipt.png' } }),
+    }) },
+  };
   const dependencies = {
     react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' },
     'lucide-react': new Proxy({}, { get: (_, key) => String(key) }),
     '@/lib/qrExpiry.mjs': expiry, '@/lib/paymentPlans': { CREDIT_PLANS },
     '@/lib/b2bPaymentPlans': { B2B_CREDIT_PLANS },
     '@/utils/supabase/client': { createClient: () => supabase },
-    '@/lib/paymentMethods.mjs': { MANUAL_GCASH_ENABLED: false },
+    '@/lib/paymentMethods.mjs': { TEMPORARY_BANK_QR_ENABLED: Boolean(options.temporaryBankQr) },
     '@/lib/analytics.mjs': { trackEvent() {} },
-    '@/components/Toast': { toast: { success() {}, error() {} } },
+    '@/components/Toast': { toast: { success() {}, error(message) { errors.push(message); } } },
     '@/app/components/PricingSection': empty, './CreditHistory': empty,
   };
   const setTimeout = (fn, ms) => { const id = ++timerId; timers.set(id, { fn, at: now + ms }); return id; };
@@ -143,7 +155,7 @@ async function checkoutHarness(kind, options = {}) {
   const click = async label => { const node = button(label); assert.ok(node, `button exists: ${label}`); await node.props.onClick(); await flush(); };
   render();
   return {
-    render, flush, findAll, text: () => text(render()), click, button, props, requests, timers, window, document,
+    render, flush, findAll, text: () => text(render()), click, button, props, requests, errors, timers, window, document,
     get paidCalls() { return paidCalls; },
     setStatus(value) { providerStatus = value; },
     async start() { await click(kind === 'consumer' ? 'QR Ph (GCash & Maya)' : 'Continue to QR Ph'); },
@@ -160,6 +172,45 @@ async function checkoutHarness(kind, options = {}) {
     unmount() { for (const effect of effects) effect?.cleanup?.(); },
   };
 }
+
+test('consumer: temporary GoTyme QR accepts a receipt for manual review without starting PayMongo', async () => {
+  const h = await checkoutHarness('consumer', { temporaryBankQr: true });
+  assert.equal(h.button('QR Ph (GCash & Maya)').props.disabled, true);
+  assert.match(h.text(), /QR Ph \(GCash & Maya\)Unavailable/);
+  assert.match(h.text(), /Temporary/);
+  await h.click('GoTyme Bank Transfer');
+  assert.match(h.text(), /Proof of payment/);
+  assert.match(h.text(), /Jay Luis Cano.*5006/);
+  assert.equal(h.findAll(node => node.type === 'img' && node.props.src === '/gotyme-transfer-qr.png').length, 1);
+  assert.equal(h.button('Submit Payment').props.disabled, true);
+  assert.equal(h.requests.length, 0);
+
+  const [emailInput, fileInput] = h.findAll(node => node.type === 'input');
+  assert.equal(emailInput.props.type, 'email');
+  assert.equal(emailInput.props.readOnly, true);
+  assert.equal(emailInput.props.value, h.props.user.email);
+  fileInput.props.onChange({ target: { files: [{ name: 'receipt.png', type: 'image/png' }] } });
+  await h.click('Submit Payment');
+  assert.equal(h.requests.length, 1);
+  const [{ url, init }] = h.requests;
+  assert.equal(url, '/api/payments/gcash/submit');
+  assert.deepEqual(JSON.parse(init.body), {
+    plan: 'tingi', proofUrl: 'https://example.com/test-receipt.png',
+  });
+  assert.match(h.text(), /Request Submitted/);
+  assert.match(h.text(), /Please wait 1–5 minutes for payment verification/);
+  assert.equal(h.paidCalls, 0);
+  h.unmount();
+});
+
+test('consumer: a pending manual payment blocks showing the temporary GoTyme QR', async () => {
+  const h = await checkoutHarness('consumer', { temporaryBankQr: true, pendingPayment: true });
+  await h.click('GoTyme Bank Transfer');
+  assert.match(h.errors[0], /pending review/);
+  assert.doesNotMatch(h.text(), /Proof of payment/);
+  assert.equal(h.requests.length, 0);
+  h.unmount();
+});
 
 for (const kind of ['consumer', 'api']) {
   const qrImages = h => h.findAll(node => node.type === 'img' && node.props.src.startsWith('data:'));
@@ -187,6 +238,7 @@ for (const kind of ['consumer', 'api']) {
     h.setStatus('paid'); await h.advance(1000);
     assert.equal(h.paidCalls, 1); assert.equal(qrImages(h).length, 0);
     assert.match(h.text(), /Payment (completed|complete)|Credits added/i);
+    assert.doesNotMatch(h.text(), /Please wait 1–5 minutes/);
     await h.advance(12_000); assert.equal(h.paidCalls, 1); h.unmount();
   });
 

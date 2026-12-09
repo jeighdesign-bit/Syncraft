@@ -1,6 +1,8 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/utils/supabase/server";
 import StartScreen from "../components/StartScreen";
+import WorkspaceSessionRecovery from "./WorkspaceSessionRecovery";
+import { canRetrySessionCheck } from "@/lib/authNavigation.mjs";
 
 export default async function WorkspaceHome() {
   const supabase = await createClient();
@@ -8,7 +10,7 @@ export default async function WorkspaceHome() {
 
   if (!user) {
     console.warn('[Workspace auth] ' + JSON.stringify({ code: error?.code, status: error?.status, name: error?.name, message: error?.message }));
-    if (error?.name === 'AuthRetryableFetchError' || error?.status >= 500) redirect('/?error=auth-unavailable');
+    if (canRetrySessionCheck(error)) return <WorkspaceSessionRecovery />;
     redirect("/?login=required");
   }
 

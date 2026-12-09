@@ -5,6 +5,12 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import * as preview from '../src/lib/workspacePreview.mjs';
 
+function findElement(node, predicate) {
+  if (!node || typeof node !== 'object') return null;
+  if (predicate(node)) return node;
+  return (node.props?.children || []).flat(Infinity).map(child => findElement(child, predicate)).find(Boolean);
+}
+
 async function harness() {
   const source = (await readFile(new URL('../src/app/workspace/[id]/components/SplitViewCanvas.js', import.meta.url), 'utf8'))
     .replace(/^import[\s\S]*?;\r?\n/gm, '').replace(/^export default SplitViewCanvas;?\r?\n?/m, '');
@@ -26,10 +32,10 @@ async function harness() {
   });
   const Component = vm.runInContext(`${code}\nSplitViewCanvas`, context);
   return { states, refs, events,
-    render(traceState = 'idle') {
+    render(traceState = 'idle', projectOverrides = {}) {
       stateIndex = refIndex = effectIndex = 0;
       const tree = Component({ project: { id: 'p', original_image_url: 'original', generated_image_url: 'flat',
-        upscaled_image_url: 'upscale', svg_url: 'vector' }, traceState, nodeErrors: {} });
+        upscaled_image_url: 'upscale', svg_url: 'vector', ...projectOverrides }, traceState, nodeErrors: {} });
       tree.props.ref.current = { addEventListener: (name, fn) => { events[name] = fn; }, removeEventListener() {} };
       for (const fn of pending.splice(0)) fn();
       return tree;
@@ -37,7 +43,7 @@ async function harness() {
   };
 }
 
-test('generation completion restores fit and opens Syncraft Upscale instead of SVG', async () => {
+test('generation completion restores fit and opens Artwork Preview', async () => {
   const h = await harness(); h.render('step3');
   h.states[1] = 2;
   h.refs[0].current = { scrollLeft: 30, scrollTop: 40 };
@@ -47,6 +53,35 @@ test('generation completion restores fit and opens Syncraft Upscale instead of S
   assert.equal(h.states[1], 1);
   assert.equal(h.refs[0].current.scrollTop, 0);
   assert.equal(h.refs[1].current.scrollLeft, 0);
+});
+
+test('generation uses two preview tabs and keeps loading feedback active through every step', async () => {
+  const h = await harness();
+  for (const [step, selectedTab, project] of [
+    ['step1', 'upscaled', { generated_image_url: null, upscaled_image_url: null, svg_url: null }],
+    ['step2', 'upscaled', { upscaled_image_url: null, svg_url: null }],
+    ['step3', 'svg', { svg_url: null }],
+  ]) {
+    h.render(step, project);
+    const tree = h.render(step, project);
+    const tabs = findElement(tree, node => node.type === 'WorkspaceTabs');
+    assert.equal(Array.from(tabs.props.items, item => item.label).join(', '), 'ARTWORK PREVIEW, VECTOR PRO PREVIEW');
+    assert.equal(tabs.props.value, selectedTab);
+    assert.ok(findElement(tree, node => node.type === 'GenerationLoading'));
+  }
+});
+
+test('Artwork Preview opens the saved flat artwork when the upscale is pending', async () => {
+  const h = await harness();
+  const project = { upscaled_image_url: null, svg_url: null };
+  const tree = h.render('idle', project);
+  const tabs = findElement(tree, node => node.type === 'WorkspaceTabs');
+  assert.equal(tabs.props.value, 'upscaled');
+  assert.equal(tabs.props.items[0].hasContent, true);
+  tabs.props.onChange('upscaled');
+  const selected = h.render('idle', project);
+  const artwork = findElement(selected, node => node.props?.alt === 'Artwork');
+  assert.equal(artwork.props.url, '/api/proxy?url=flat&preview=1');
 });
 
 test('wheel zooms while the pointer is over an image pane and ignores the toolbar', async () => {
@@ -64,9 +99,7 @@ test('wheel zooms while the pointer is over an image pane and ignores the toolba
 
 test('users can still select Vector SVG manually after generation completes', async () => {
   const h = await harness(); const tree = h.render();
-  const find = node => !node || typeof node !== 'object' ? null : node.type === 'WorkspaceTabs' ? node
-    : (node.props?.children || []).flat(Infinity).map(find).find(Boolean);
-  find(tree).props.onChange('svg');
+  findElement(tree, node => node.type === 'WorkspaceTabs').props.onChange('svg');
   h.render();
   assert.equal(h.states[0], 'svg');
 });

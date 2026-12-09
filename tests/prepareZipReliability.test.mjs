@@ -1,3 +1,4 @@
+import { projectRequestStubs } from './helpers/projectRequest.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -73,6 +74,7 @@ async function harness(options = {}) {
     },
     deleteFromR2: async () => { calls.delete++; },
   });
+  Object.assign(context, projectRequestStubs(context.adminSupabase));
   const { POST, assetSignature, maxDuration } = vm.runInContext(`${source}\n({POST, assetSignature, maxDuration})`, context);
   return {
     calls,

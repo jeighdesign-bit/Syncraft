@@ -44,6 +44,22 @@ const project = { id: 'uncropped-project', trace_type: 'mockup', original_image_
 const panel = props => PropertiesPanel({ project, userCredits: 100, traceState: 'idle', consoleRef: { current: null }, ...props });
 const generate = tree => nodes(tree).find(node => node.type === 'button' && node.props['aria-busy'] !== undefined);
 
+test('saved upscales can retry SVG creation while extraction models are loading or unavailable', t => {
+  const source = { ...project, upscaled_image_url: 'https://storage.example/upscaled.png' };
+  let retries = 0;
+  const props = { project: source, onRetryVector: () => retries++, onExecuteTrace: assert.fail, onOpenTopUp: assert.fail };
+  const hook = t.mock.method(modules['../hooks/useExtractionModels'], 'useExtractionModels');
+  for (const state of [{ loading: true }, { loading: false, error: true }]) {
+    hook.mock.mockImplementation(() => state);
+    const button = generate(panel(props));
+    assert.equal(button.props['aria-label'], 'Retry Syncraft Vector');
+    assert.equal(button.props.disabled, false);
+    button.props.onClick();
+    assert.equal(generate(panel({ ...props, readOnly: true })).props.disabled, true);
+  }
+  assert.equal(retries, 2);
+});
+
 test('Skip Crop unlocks the original for either provider and every resolution, without auto-generating or changing the source', () => {
   for (const garmentProvider of ['nano-banana', 'openai']) for (const extractionResolution of ['1K', '2K', '4K']) {
     let cropSkipped = false, generated = 0;

@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as logoStudio from '../src/lib/logoStudio.mjs';
+import { VECTORIZER_WORKSPACE } from '../src/lib/recraftVectorizer.mjs';
 
 const source = await readFile(new URL('../src/app/api/logo-studio/route.js', import.meta.url), 'utf8');
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
@@ -25,6 +26,8 @@ function harness() {
     '@/lib/rateLimit': { enforceRateLimit: async () => ({ success: true }) },
     '@/lib/logoStudio.mjs': logoStudio,
     '@/lib/logoStudioServer': service,
+    '@/lib/recraftVectorizer.mjs': { VECTORIZER_WORKSPACE },
+    '@/lib/ssrf': { isOwnedStorageUrl: () => { throw new Error('Unexpected upload validation'); } },
   };
   const module = { exports: {} };
   vm.runInNewContext(compiled, {

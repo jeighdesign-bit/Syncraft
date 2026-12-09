@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url';
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   serverExternalPackages: ['fontkit'],
@@ -6,7 +8,7 @@ const nextConfig = {
     '/api/cron/logo-studio': ['src/assets/logo-guides/**/*'],
   },
   turbopack: {
-    root: '.',
+    root: fileURLToPath(new URL('.', import.meta.url)),
   },
   async headers() {
     return [

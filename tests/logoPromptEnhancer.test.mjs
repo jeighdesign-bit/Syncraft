@@ -115,7 +115,11 @@ async function route(options = {}) {
   const source = (await readFile(new URL('../src/app/api/logo-studio/enhance/route.js', import.meta.url), 'utf8')).replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
   const context = { UUID, normalizeLogoEnhancerInput: enhancer.normalizeLogoEnhancerInput, NextResponse: { json: (body, init = {}) => ({ body, status: init.status || 200, headers: init.headers }) },
     authenticateRequest: async () => ({ user: options.anonymous ? null : { id: 'owner' } }), PROJECT_ACCESS: { EDIT: 'edit' },
-    accessibleLogoProject: async (...args) => { calls.push(['access', ...args]); if (options.denied) throw Error('No access'); },
+    VECTORIZER_WORKSPACE: 'vectorizer',
+    accessibleLogoProject: async (...args) => {
+      calls.push(['access', ...args]); if (options.denied) throw Error('No access');
+      return { project: { canvas_data: { tool: 'logo_studio' } } };
+    },
     enforceRateLimit: async value => { calls.push(['limit', value]); return { success: !options.limited, response: { status: 429 } }; },
     enhanceLogoPrompt: async (...args) => { calls.push(['enhance', ...args]); return { enhancedPrompt: suggestion }; } };
   vm.runInNewContext(source + '\nthis.post = POST;', context);

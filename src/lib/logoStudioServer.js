@@ -17,16 +17,17 @@ import { logoVariationSource, applyLogoVariationStyle, planLogoVariation, compil
 import { logoVisualDirection } from './logoVisualDirection.mjs';
 import { logoUsesNano } from './logoModelRouting.mjs';
 import { prepareNanoLogoStyleReference } from './logoNanoTextServer.mjs';
+import { RECRAFT_VECTORIZER_PRO, VECTORIZER_WORKSPACE } from './recraftVectorizer.mjs';
 
-export function createLogoState(userId, projectId) {
-  const state = { tool: 'logo_studio', revision: 0, activity: 'idle', jobs: [] };
+export function createLogoState(userId, projectId, jobs = [], tool = 'logo_studio') {
+  const state = { tool, revision: 0, activity: 'idle', jobs };
   state.signature = signLogoState(state, userId, projectId, process.env.SUPABASE_SERVICE_ROLE_KEY);
   return state;
 }
 
 export async function accessibleLogoProject(userId, id, required = PROJECT_ACCESS.VIEW) {
   const { project, access } = await getProjectAccess(userId, id, { required });
-  if (project?.canvas_data?.tool !== 'logo_studio') throw new Error('Logo project not found or expired.');
+  if (!['logo_studio', VECTORIZER_WORKSPACE].includes(project?.canvas_data?.tool)) throw new Error('Logo project not found or expired.');
   // The legacy projects table permits owner writes. Never trust billing IDs or
   // provider request IDs read from JSON unless the server signed that state.
   if (!verifyLogoState(project.canvas_data, project.user_id, id, process.env.SUPABASE_SERVICE_ROLE_KEY)) throw new Error('Logo project data could not be verified. Please start a new project.');
@@ -48,8 +49,10 @@ export async function mutateLogoProject(userId, id, mutate) {
     next.revision = previous.revision + 1;
     next.activity = next.jobs.some(job => LOGO_ACTIVE.includes(job.status)) ? 'active' : 'idle';
     next.signature = signLogoState(next, project.user_id, id, process.env.SUPABASE_SERVICE_ROLE_KEY);
+    const cover = next.tool === VECTORIZER_WORKSPACE ? project.original_image_url
+      : [...next.jobs].reverse().find(job => job.status === 'succeeded')?.url || project.original_image_url;
     const { data, error } = await adminSupabase.from('projects')
-      .update({ canvas_data: next, original_image_url: [...next.jobs].reverse().find(job => job.status === 'succeeded')?.url || project.original_image_url })
+      .update({ canvas_data: next, original_image_url: cover })
       .eq('id', id).eq('user_id', project.user_id)
       .eq('canvas_data->>revision', String(previous.revision)).select('*').maybeSingle();
     if (error) throw new Error('Could not save your logo project.');
@@ -141,6 +144,11 @@ export async function startLogoOperation(userId, project, input, prepared = fals
   if ((input.operation || 'generate') === 'generate') input = validateLogoOperation(input);
   const projectId = project.id;
   project = (await accessibleLogoProject(userId, projectId, PROJECT_ACCESS.EDIT)).project;
+  const vectorizerWorkspace = project.canvas_data.tool === VECTORIZER_WORKSPACE;
+  if (vectorizerWorkspace && (input.operation !== 'vectorize' ||
+      !project.canvas_data.jobs.some(job => job.operation === 'import' && job.id === input.sourceId))) {
+    throw new Error('Select the uploaded artwork to vectorize.');
+  }
   const previous = project.canvas_data.jobs.find(item => item.id === input.requestId);
   if (previous && !prepared) return project; // A replay can never submit or charge again.
   const styleReferenceBuffer = await readLogoStyleReference(userId, projectId, input);
@@ -164,7 +172,7 @@ export async function startLogoOperation(userId, project, input, prepared = fals
     }
   }
   if (sourceUrl) {
-    if (!isOwnedStorageUrl(sourceUrl, { userId, projectId })) throw new Error('Upload an image to your own storage first.');
+    if (!isOwnedStorageUrl(sourceUrl, { userId: vectorizerWorkspace ? project.user_id : userId, projectId })) throw new Error('Upload an image to your own storage first.');
     const { buffer, response } = await fetchWithSSRFProtection(sourceUrl, {
       allowedHosts: getAllowedStorageHosts(), maxBytes: sourceFormat === 'svg' ? DEFAULT_MAX_SVG_BYTES : DEFAULT_MAX_IMAGE_BYTES, allowedContentTypes: ['image/'],
     });
@@ -173,12 +181,21 @@ export async function startLogoOperation(userId, project, input, prepared = fals
     if (sourceFormat === 'svg') validateLogoSvg(buffer);
     const metadata = await sharp(buffer, { limitInputPixels: 25_000_000 }).metadata();
     if (!['png', 'jpeg', 'webp', ...(sourceFormat === 'svg' ? ['svg'] : [])].includes(metadata.format)) throw new Error('Use a PNG, JPG or WebP source image.');
+    if (vectorizerWorkspace) {
+      const { width, height } = metadata;
+      if (!width || !height || Math.min(width, height) < 256 || Math.max(width, height) > 4096 || width * height > 16_000_000) {
+        throw new Error('Choose an image with sides between 256 and 4096 px and up to 16 megapixels.');
+      }
+      sourceFormat = metadata.format;
+    }
   }
   // Source-derived style selects the provider; client tab/style cannot reroute edits.
   const useNano = logoUsesNano(input);
   if (useNano) {
     if (!process.env.FAL_KEY) throw new Error(input.operation === 'edit' ? 'AI Edit is not configured on this server.' : 'Nano Banana logo generation is not configured on this server.');
-  } else if (!(process.env.RECRAFT_API_TOKEN || process.env.RECRAFT_API_KEY)) throw new Error('Recraft is not configured on this server.');
+  } else if (!(process.env.RECRAFT_API_TOKEN || process.env.RECRAFT_API_KEY)) {
+    throw new Error(vectorizerWorkspace ? 'VELA Vectorizer Pro is temporarily unavailable.' : 'Recraft is not configured on this server.');
+  }
   let claimed = false;
   const now = new Date().toISOString();
   project = await mutateLogoProject(userId, projectId, state => {
@@ -227,8 +244,8 @@ export async function startLogoOperation(userId, project, input, prepared = fals
   if (!claimed) return project;
   let job = project.canvas_data.jobs.find(item => item.id === input.requestId);
   try {
-    const charge = await chargeCreditsVerified({ userId, projectId, feature: 'logo_studio',
-      action: `Logo Studio: ${input.operation}`, amount: job.creditCost,
+    const charge = await chargeCreditsVerified({ userId, projectId, feature: project.canvas_data.tool,
+      action: vectorizerWorkspace ? 'VELA Vectorizer Pro' : `Logo Studio: ${input.operation}`, amount: job.creditCost,
       idempotencyKey: chargeKey(projectId, job.id), metadata: { jobId: job.id, operation: input.operation } });
     if (charge.replayed) {
       const original = await findCharge(projectId, job);
@@ -256,7 +273,9 @@ export async function startLogoOperation(userId, project, input, prepared = fals
     }
     project = await patchJob(userId, projectId, job.id, { status: 'running', provider: 'recraft' }, ['starting']);
     job = project.canvas_data.jobs.find(item => item.id === job.id);
-    const result = await generateRecraftLogo(job, sourceBuffer, sourceFormat, { styleReferenceBuffer });
+    const result = await generateRecraftLogo(job, sourceBuffer, sourceFormat, {
+      styleReferenceBuffer, vectorizer: vectorizerWorkspace ? RECRAFT_VECTORIZER_PRO : undefined,
+    });
     // Persist the remote output before saving so a refresh can finish a crashed save.
     project = await patchJob(userId, projectId, job.id, {
       status: 'saving', endpoint: result.endpoint, model: result.model, providerRequestId: result.providerRequestId,
@@ -294,6 +313,7 @@ export async function startLogoTextBatch(userId, project, input, count) {
   } else if (!(process.env.RECRAFT_API_TOKEN || process.env.RECRAFT_API_KEY)) throw new Error('Recraft is not configured on this server.');
   const id = project.id;
   project = (await accessibleLogoProject(userId, id, PROJECT_ACCESS.EDIT)).project;
+  if (project.canvas_data.tool === VECTORIZER_WORKSPACE) throw new Error('This workspace only vectorizes uploaded artwork.');
   if (project.canvas_data.batches?.some(batch => batch.id === input.requestId)) return project;
   // Validate the optional reference before reserving or billing any batch slot.
   await readLogoStyleReference(userId, id, input);

@@ -1,2 +1,1 @@
-// Keep the customer UI and payment API in sync when a payment method is paused.
-export const MANUAL_GCASH_ENABLED = false;
+export const TEMPORARY_BANK_QR_ENABLED = process.env.NEXT_PUBLIC_TEMPORARY_BANK_QR_ENABLED !== "false";

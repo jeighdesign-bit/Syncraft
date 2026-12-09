@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { adminSupabase } from '@/lib/supabase';
-import { getProjectAccess, PROJECT_ACCESS } from '@/lib/projectAccess';
+import { authenticateRequest, getProjectAccess, PROJECT_ACCESS } from '@/lib/projectAccess';
 import { enforceRateLimit } from '@/lib/rateLimit';
 import { fetchStoredAsset } from '@/lib/storageDownload';
 import { isOwnedStorageUrl, DEFAULT_MAX_UPSCALED_IMAGE_BYTES } from '@/lib/ssrf';
@@ -12,10 +11,8 @@ export const maxDuration = 90;
 
 export async function POST(request) {
   try {
-    const token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim();
-    if (!token) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-    const { data: { user }, error } = await adminSupabase.auth.getUser(token);
-    if (error || !user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const { user } = await authenticateRequest(request);
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     const limit = await enforceRateLimit({ namespace: 'export-image', identifier: user.id, max: 12, window: '60 s', windowMs: 60_000 });
     if (!limit.success) return limit.response;
     const body = await request.json();
