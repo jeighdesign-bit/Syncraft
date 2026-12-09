@@ -57,18 +57,21 @@ async function readPlane(url, width, height) {
 async function loadLayers({ color, index, backdrop, width, height, parts, loadPart }, signal, previous) {
   if (parts) {
     const pieces = new Map();
-    for (const part of parts) {
+    const concurrentLayers = 3;
+    for (let offset = 0; offset < parts.length; offset += concurrentLayers) {
       signal.throwIfAborted();
-      const existing = previous?.pieces.get(part.id);
-      if (existing && existing.left === part.left && existing.top === part.top &&
-          existing.color.width === part.width && existing.color.height === part.height) {
-        pieces.set(part.id, existing);
-        continue;
-      }
-      const source = part.url ?? await loadPart(part.id, signal);
-      const layer = await readSurface(source, part.width, part.height);
-      pieces.set(part.id, { left: part.left, top: part.top, right: part.left + part.width - 1, bottom: part.top + part.height - 1,
-        color: layer });
+      const batch = await Promise.all(parts.slice(offset, offset + concurrentLayers).map(async part => {
+        const existing = previous?.pieces.get(part.id);
+        if (existing && existing.left === part.left && existing.top === part.top &&
+            existing.color.width === part.width && existing.color.height === part.height) return [part.id, existing];
+
+        const source = part.url ?? await loadPart(part.id, signal);
+        signal.throwIfAborted();
+        const layer = await readSurface(source, part.width, part.height);
+        return [part.id, { left: part.left, top: part.top, right: part.left + part.width - 1,
+          bottom: part.top + part.height - 1, color: layer }];
+      }));
+      for (const [id, piece] of batch) pieces.set(id, piece);
     }
     return { pieces };
   }
@@ -128,6 +131,7 @@ export function layerThumbnail(pieces, ids, tint, size = 56) {
 
 export function useLayerPreview(preview) {
   const [state, setState] = useState({ assets: null, error: '' });
+  const [attempt, setAttempt] = useState(0);
   const cache = useRef(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -138,9 +142,16 @@ export function useLayerPreview(preview) {
         cache.current = { assets, loader: preview.loadPart };
         setState({ assets, error: '' });
       }
-    })
-      .catch(() => { if (!signal.aborted) setState({ assets: null, error: 'Could not load the layer preview. Reload the workspace to retry.' }); });
+    }).catch(() => {
+      if (signal.aborted) return;
+      controller.abort();
+      setState({ assets: null, error: 'Could not load the layer preview.' });
+    });
     return () => controller.abort();
-  }, [preview]);
-  return state;
+  }, [preview, attempt]);
+  function retry() {
+    setState(current => ({ ...current, error: '' }));
+    setAttempt(current => current + 1);
+  }
+  return { ...state, retry };
 }

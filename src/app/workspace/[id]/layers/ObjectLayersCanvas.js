@@ -48,7 +48,7 @@ function compactLoaderPosition(box, viewport) {
   return null;
 }
 
-export default function ObjectLayersCanvas({ projectName, preview, assets, error, job, rows = [], selected, linkedRows, onSelect, onMove, busy, historyControls, sourceUrl, status, uploadControl, generationControl, generationLoading, loadingLayer, revealLayerId, menuControls, sidebarOpen, onToggleSidebar }) {
+export default function ObjectLayersCanvas({ projectName, preview, assets, error, onRetryPreview, job, rows = [], selected, linkedRows, onSelect, onMove, busy, historyControls, sourceUrl, status, uploadControl, generationControl, generationLoading, loadingLayer, revealLayerId, menuControls, sidebarOpen, onToggleSidebar }) {
   const host = useRef(null), plane = useRef(null), gesture = useRef(null);
   const initialRows = useRef(rows);
   const revealed = useRef(null);
@@ -61,6 +61,8 @@ export default function ObjectLayersCanvas({ projectName, preview, assets, error
   const canvasRows = layerDrag.drag ? moveLayerRows(rows, layerDrag.drag, linkedRows) : rows;
   const { zoom, x, y } = navigation.view;
   const previewing = navigation.tool === 'preview';
+  const waitingForLayers = Boolean(preview && !assets && !error);
+  const loadingMessage = waitingForLayers ? 'Loading layers…' : null;
   const { width = 1, height = 1, outputScale = 1 } = preview || job || {};
   const sx = width / (job?.width || width), sy = height / (job?.height || height);
   const initialBounds = useMemo(() => assets ? compositionBounds(initialRows.current, assets.pieces, width, height, sx, sy)
@@ -190,14 +192,16 @@ export default function ObjectLayersCanvas({ projectName, preview, assets, error
       </div>
     </div>
     <div className={styles.viewport} ref={host} tabIndex={0} role="region" aria-label="Composition viewport"
-      aria-busy={generationLoading || undefined}
+      aria-busy={generationLoading || waitingForLayers || undefined}
       data-hand={navigation.handCursor} data-panning={navigation.panning}
       onPointerDown={start} onPointerMove={move} onPointerUp={finish} onPointerCancel={clear} onLostPointerCapture={clear}>
-      {error && <p role="alert">{error}</p>}
-      {preview && !showOriginal ? <CompositionArtwork plane={plane} width={width} height={height} transform={transform}
+      {error && <p role="alert">{error}{onRetryPreview && <> <button type="button" className={styles.secondary}
+        onClick={onRetryPreview}>Retry preview</button></>}</p>}
+      {loadingMessage && sourceUrl && <p role="status">{loadingMessage}</p>}
+      {preview && assets && !showOriginal ? <CompositionArtwork plane={plane} width={width} height={height} transform={transform}
         assets={assets} rows={canvasRows} sx={sx} sy={sy} /> :
         sourceUrl ? <img className={styles.artworkPlane} src={sourceUrl} alt="Source artwork" draggable={false} style={{ width, height, transform }} /> :
-        <span className={styles.placeholder}><ImageIcon size={28} />{status || 'Loading artwork…'}</span>}
+        <span className={styles.placeholder}><ImageIcon size={28} />{loadingMessage || status || (error ? 'Artwork preview unavailable.' : 'Loading artwork…')}</span>}
       {selectionBox && <div className={styles.selectionBox} style={selectionBox} aria-hidden="true" />}
       {loadingBox && (compactLoading ? <>
         <div className={styles.compactLoadingTarget} style={loadingBox} aria-hidden="true" />
@@ -225,7 +229,7 @@ export default function ObjectLayersCanvas({ projectName, preview, assets, error
         {preview && <>
           <button type="button" className="canvas-zoom__fit" title="Show original artwork" aria-pressed={showOriginal}
             disabled={!sourceUrl} onClick={() => setShowOriginal(true)}>Original</button>
-          <button type="button" className="canvas-zoom__fit" title="Show separated layers" aria-pressed={!showOriginal}
+          <button type="button" className="canvas-zoom__fit" title="Show separated layers" aria-pressed={!showOriginal} disabled={!assets}
             onClick={() => setShowOriginal(false)}>Layers</button>
         </>}
         <span className="canvas-zoom__divider" aria-hidden="true" />
