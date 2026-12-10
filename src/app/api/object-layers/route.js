@@ -71,15 +71,16 @@ export async function GET(request) {
     if (params.get('view') === 'layer') {
       const part = params.get('part');
       if (!/^\d+$/.test(part ?? '') || !Number.isSafeInteger(Number(part))) throw layerError('Choose a valid layer.', 400);
-      const job = await store.get(project.id, id);
-      const scale = output ? sheetOutputScale(job) : 1;
-      let image = await store.layerImage(project.id, id, Number(part), scale > 1);
+      const partId = Number(part);
+      const job = output ? await store.get(project.id, id) : null;
+      const scale = job ? sheetOutputScale(job) : 1;
+      let image = await store.layerImage(project.id, id, partId, scale > 1);
       if (scale > 1) {
-        const object = job.objects.find(item => item.id === Number(part));
+        const object = job.objects.find(item => item.id === partId);
         const bounds = sheetPartBounds(object, scale);
         image = await renderSheetImage(image, bounds.width, bounds.height, object);
       }
-      return new Response(image, { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'private, no-store' } });
+      return artworkResponse(image, { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'private, no-store' } });
     }
     if (params.get('view') === 'preview') {
       if (output || params.get('resolution') === 'native') {

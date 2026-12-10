@@ -7,7 +7,7 @@ import WorkspaceHeader from '@/components/WorkspaceHeader';
 import { getWorkspaceMode } from '@/lib/workspaceMode';
 import { waitForTraceUpscale } from '@/lib/traceUpscaleClient.mjs';
 import { needsRecoveredDesignUpgrade, needsBackgroundObjectUpgrade, needsFreshVelaSheet, VELA_DESIGN_VERSION } from '@/lib/objectLayers/review.mjs';
-import { sheetOutputScale, sheetPartBounds } from '@/lib/objectLayers/sheetLayout.mjs';
+import { sheetPartBounds } from '@/lib/objectLayers/sheetLayout.mjs';
 import { createClient } from '@/utils/supabase/client';
 import { artworkExportName } from '@/lib/artworkExport.mjs';
 import ObjectLayersReview from './ObjectLayersReview';
@@ -53,11 +53,11 @@ export default function ObjectLayersWorkspace({ projectId, initialSettings }) {
     if (updated.engine === 'vela' && updated.state === 'ready') {
       setPreview(current => {
         if (current?.jobId !== updated.id || !current.parts || !current.loadPart) return current;
-        const scale = sheetOutputScale(updated);
-        const parts = updated.objects.map(part => sheetPartBounds(part, scale));
-        if (scale === current.outputScale && parts.length === current.parts.length && parts.every((part, index) =>
-          Object.keys(part).every(key => part[key] === current.parts[index][key]))) return current;
-        return { ...current, outputScale: scale, width: updated.width * scale, height: updated.height * scale, parts };
+        const { width, height } = updated;
+        const parts = updated.objects.map(part => sheetPartBounds(part, 1));
+        if (width === current.width && height === current.height && parts.length === current.parts.length &&
+            parts.every((part, index) => Object.keys(part).every(key => part[key] === current.parts[index][key]))) return current;
+        return { ...current, width, height, parts };
       });
     }
   }, []);
@@ -141,9 +141,10 @@ export default function ObjectLayersWorkspace({ projectId, initialSettings }) {
             fail(error);
           }
         }
-        const result = await (await call({ job: id, view: 'preview', resolution: 'output' })).json();
+        // The editor can draw the saved pixels directly. Export still requests output resolution.
+        const result = await (await call({ job: id, view: 'preview', resolution: 'native' })).json();
         if (active) setPreview({ ...result, jobId: id, loadPart: async (part, signal) => {
-          const response = await call({ job: id, view: 'layer', part, resolution: 'output' }, { signal });
+          const response = await call({ job: id, view: 'layer', part }, { signal });
           return response.blob();
         } });
       }

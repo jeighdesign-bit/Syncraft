@@ -3,6 +3,8 @@ import test from 'node:test';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { artworkResponse } from '../src/lib/objectLayers/artworkResponse.mjs';
+import { sheetOutputScale, sheetPartBounds } from '../src/lib/objectLayers/sheetLayout.mjs';
 
 const directory = new URL('../src/app/workspace/[id]/layers/', import.meta.url);
 const sourceFile = async name => (await readFile(new URL(name, directory), 'utf8')).replace(/^import .*;\r?\n/gm, '');
@@ -65,4 +67,40 @@ test('the canvas keeps the original visible during layer loading and allows retr
   const ready = Canvas({ ...props, assets: { pieces: new Map() } });
   assert.ok(find(ready, node => node.type === 'CompositionArtwork'));
   assert.equal(find(ready, node => node.props.alt === 'Source artwork'), undefined);
+});
+
+test('native layer preview streams the saved PNG with a single store read, while output can still render at 2x', async () => {
+  const route = (await readFile(new URL('../src/app/api/object-layers/route.js', import.meta.url), 'utf8'))
+    .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
+  const pixels = Buffer.from('saved PNG');
+  const resized = Buffer.from('output PNG');
+  const objects = [{ id: 0, left: 0, top: 0, width: 800, height: 1200 }];
+  const calls = [];
+  const job = { width: 800, height: 1200, engine: 'vela', state: 'ready', objects };
+  const get = vm.runInNewContext(route + '\nGET', {
+    Response, artworkResponse, sheetOutputScale, sheetPartBounds,
+    objectProject: request => ({ project: { id: 'project' }, params: new URL(request.url).searchParams }),
+    jobStore: () => ({
+      get: async () => { calls.push('job'); return job; },
+      layerImage: async (_project, _job, _part, detail) => { calls.push(detail ? 'detail' : 'native'); return pixels; },
+    }),
+    renderSheetImage: async (image, width, height) => {
+      assert.equal(image, pixels);
+      assert.deepEqual([width, height], [1600, 2400]);
+      calls.push('resize');
+      return resized;
+    },
+    errorResponse: error => { throw error; },
+  });
+  const request = query => new Request('http://localhost/api/object-layers?job=art&' + query);
+  const preview = await get(request('view=preview&resolution=native'));
+  assert.equal((await preview.json()).width, 800);
+  calls.length = 0;
+  const native = await get(request('view=layer&part=0'));
+  assert.deepEqual(Buffer.from(await native.arrayBuffer()), pixels);
+  assert.deepEqual(calls, ['native']);
+  calls.length = 0;
+  const output = await get(request('view=layer&part=0&resolution=output'));
+  assert.deepEqual(Buffer.from(await output.arrayBuffer()), resized);
+  assert.deepEqual(calls, ['job', 'detail', 'resize']);
 });
