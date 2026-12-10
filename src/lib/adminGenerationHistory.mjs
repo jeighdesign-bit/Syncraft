@@ -1,6 +1,7 @@
 export const HISTORY_PAGE_SIZE = 18;
 export const HISTORY_FIELDS = 'id,name,user_id,trace_type,created_at,original_image_url,generated_image_url,upscaled_image_url';
-export const HISTORY_TOOLS = new Set(['mockup', 'logo', 'universal', 'upscale', 'bg_remover']);
+export const SEPARATE_ART_HISTORY_TOOL = 'separate_art';
+export const HISTORY_TOOLS = new Set(['mockup', 'logo', 'universal', 'upscale', 'bg_remover', SEPARATE_ART_HISTORY_TOOL]);
 export const isHistoryId = value => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value || '');
 
 export function parseHistoryParams(params) {
@@ -40,6 +41,42 @@ export function historySummary(project, retentionMs) {
     expiresAt: new Date(historyExpiry(project, retentionMs)).toISOString(),
     hasInput: Boolean(project.original_image_url), hasOutput: Boolean(outputImage(project)),
   };
+}
+
+export function separateArtHistoryQuery(db, cutoff) {
+  return db.from('credit_logs')
+    .select('id,user_id,created_at,version_id:metadata->>versionId,model:metadata->>model,' +
+      'project:projects!credit_logs_project_id_fkey!inner(' + HISTORY_FIELDS + ')')
+    .eq('feature', SEPARATE_ART_HISTORY_TOOL).eq('transaction_type', 'charge').eq('transaction_status', 'succeeded')
+    .gt('created_at', cutoff).gt('project.created_at', cutoff);
+}
+
+export function hasSeparateArtResult(entry, now, retentionMs) {
+  return Boolean(entry?.project && isHistoryId(entry.version_id) && historyExpiry(entry.project, retentionMs) > now);
+}
+
+export function separateArtHistorySummary(entry, retentionMs) {
+  return {
+    ...historySummary(entry.project, retentionMs),
+    id: entry.id, projectId: entry.project.id, userId: entry.user_id,
+    tool: SEPARATE_ART_HISTORY_TOOL, createdAt: entry.created_at, hasOutput: true,
+  };
+}
+
+export function historyPage(query, { userId, cursor }) {
+  let result = query.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(HISTORY_PAGE_SIZE + 1);
+  if (userId) result = result.eq('user_id', userId);
+  if (cursor) result = result.or(`created_at.lt.${cursor.createdAt},and(created_at.eq.${cursor.createdAt},id.lt.${cursor.id})`);
+  return result;
+}
+
+const timeKey = value => {
+  const [seconds, fraction = ''] = value.replace(/(?:Z|\+00:00)$/, '').split('.');
+  return seconds + '.' + fraction.padEnd(6, '0');
+};
+
+export function newestHistoryFirst(a, b) {
+  return timeKey(b.created_at).localeCompare(timeKey(a.created_at)) || b.id.localeCompare(a.id);
 }
 
 // Derived previews live only in bounded memory, never in a new archive or bucket.

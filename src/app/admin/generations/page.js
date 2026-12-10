@@ -6,20 +6,25 @@ import { createBrowserClient } from '@supabase/ssr';
 import { ArrowLeft, ChevronLeft, ChevronRight, Clock3, ExternalLink, ImageIcon, RefreshCw, X } from 'lucide-react';
 import styles from './history.module.css';
 
-const tools = { mockup: 'Garment extraction', logo: 'Logo extraction', universal: 'Universal extraction', upscale: 'Upscale', bg_remover: 'Background removal' };
-const mediaUrl = (id, kind = 'output', size = 'thumb') => `/api/admin/generations/media?${new URLSearchParams({ id, kind, size })}`;
+const tools = { mockup: 'Garment extraction', logo: 'Logo extraction', universal: 'Universal extraction', upscale: 'Upscale', bg_remover: 'Background removal', separate_art: 'Separate Art' };
+const resultParams = project => ({ id: project.id, ...(project.tool === 'separate_art' && { tool: project.tool }) });
+const mediaUrl = (project, kind = 'output', size = 'thumb', part) => {
+  const params = new URLSearchParams({ ...resultParams(project), kind, size });
+  if (part != null) params.set('part', String(part));
+  return '/api/admin/generations/media?' + params;
+};
 const date = value => new Date(value).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short' });
 const expiry = value => {
   const hours = Math.max(0, Math.ceil((Date.parse(value) - Date.now()) / 3_600_000));
   return hours > 24 ? `${Math.ceil(hours / 24)} days left` : hours ? `${hours}h left` : 'Expired';
 };
 
-function Preview({ project, kind, size = 'thumb' }) {
+function Preview({ project, kind, size = 'thumb', part, description }) {
   const [failed, setFailed] = useState(false);
   if (failed || (kind === 'input' && !project.hasInput)) return <div className={styles.unavailable}><ImageIcon size={24} /><span>Preview unavailable</span></div>;
   // Same-origin cookies authenticate these protected images; no storage URL or
   // account credential is sent in the image URL.
-  return <img src={mediaUrl(project.id, kind, size)} alt={`${kind === 'input' ? 'Input reference' : 'Saved result'}: ${project.name}`} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
+  return <img src={mediaUrl(project, kind, size, part)} alt={description || `${kind === 'input' ? 'Input reference' : 'Saved result'}: ${project.name}`} loading="lazy" decoding="async" onError={() => setFailed(true)} />;
 }
 
 function ResultDialog({ project, request, onClose }) {
@@ -29,9 +34,9 @@ function ResultDialog({ project, request, onClose }) {
   useEffect(() => {
     dialog.current?.showModal();
     const controller = new AbortController();
-    request(`?id=${project.id}`, controller.signal).then(data => setDetails(data.project)).catch(error => { if (error.name !== 'AbortError') setError(error.message); });
+    request('?' + new URLSearchParams(resultParams(project)), controller.signal).then(data => setDetails(data.project)).catch(error => { if (error.name !== 'AbortError') setError(error.message); });
     return () => controller.abort();
-  }, [project.id, request]);
+  }, [project, request]);
   return <dialog ref={dialog} className={styles.dialog} onCancel={onClose} aria-labelledby="history-result-title">
     <header className={styles.dialogHeader}><div><span className={styles.eyebrow}>{tools[project.tool] || 'Generation'}</span><h2 id="history-result-title">{project.name}</h2></div><button className={styles.iconButton} aria-label="Close preview" onClick={onClose}><X size={20} /></button></header>
     <div className={styles.comparison}>{['input', 'output'].map(kind => <section key={kind}><h3>{kind === 'input' ? 'Input reference' : 'Latest saved result'}</h3><div className={styles.largePreview}><Preview project={project} kind={kind} size="preview" /></div></section>)}</div>
@@ -39,10 +44,19 @@ function ResultDialog({ project, request, onClose }) {
       <div className={styles.detailRow}><span>Account</span><strong>{details?.email || project.userId}</strong></div>
       <div className={styles.detailRow}><span>Created</span><span>{date(project.createdAt)}</span></div>
       <div className={styles.detailRow}><span>Expires</span><span>{date(project.expiresAt)}</span></div>
-      <p className={styles.muted}>Project ID: {project.id}</p>
+      <p className={styles.muted}>Project ID: {project.projectId || project.id}</p>
       {error && <p role="alert" className={styles.error}>{error}</p>}
       {details?.activity?.length > 0 && <section className={styles.activity}><h3>Recent provider activity</h3><p className={styles.muted}>Project activity may include edits made after this result was saved.</p>{details.activity.map((entry, index) => <div className={styles.activityRow} key={index}><span><strong>{entry.provider}</strong> · {entry.model}<small>{date(entry.createdAt)} · {entry.status}</small></span>{Number.isFinite(entry.costUsd) && <span>${entry.costUsd.toFixed(5)}</span>}</div>)}</section>}
-      <a className={styles.button} href={mediaUrl(project.id, 'output', 'full')} target="_blank" rel="noopener noreferrer">Open full result <ExternalLink size={15} /></a>
+      {details?.layers?.length > 0 && <details className={styles.layers}>
+        <summary>Saved layers ({details.layers.length})</summary>
+        <div className={styles.layerGrid}>{details.layers.map(layer => <figure key={layer.id}>
+          <a href={mediaUrl(project, 'layer', 'full', layer.id)} target="_blank" rel="noopener noreferrer">
+            <Preview project={project} kind="layer" part={layer.id} description={layer.name} />
+          </a>
+          <figcaption>{layer.name}</figcaption>
+        </figure>)}</div>
+      </details>}
+      <a className={styles.button} href={mediaUrl(project, 'output', 'full')} target="_blank" rel="noopener noreferrer">Open full result <ExternalLink size={15} /></a>
     </div>
   </dialog>;
 }
@@ -104,7 +118,7 @@ export default function GenerationHistory() {
   return <main className={styles.page}>
     <div className={styles.shell}>
       <header className={styles.header}><div><Link href="/admin" className={styles.back}><ArrowLeft size={15} /> Admin</Link><span className={styles.eyebrow}>SYNCRAFT · ADMIN ONLY</span><h1>Generation history</h1><p className={styles.subtitle}>Review your users’ input references and latest saved results.</p></div><button className={styles.button} disabled={loading} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={16} className={loading ? styles.spin : ''} /> Refresh</button></header>
-      <div className={styles.retention}><Clock3 size={18} /><div><strong>Available for 3 days from project creation</strong><p>Uses existing project files. Updates replace the saved result; earlier versions are not archived.</p></div></div>
+      <div className={styles.retention}><Clock3 size={18} /><div><strong>Available for 3 days from project creation</strong><p>This gallery shows saved project files and completed Separate Art results.</p></div></div>
       <form className={styles.filters} onSubmit={event => { event.preventDefault(); setUserId(userDraft.trim()); setCursors(['']); }}>
         <label>Feature<select value={tool} onChange={event => { setTool(event.target.value); setCursors(['']); }}><option value="">All features</option>{Object.entries(tools).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
         <label className={styles.search}>User ID <span>(optional)</span><input value={userDraft} onChange={event => setUserDraft(event.target.value)} placeholder="Paste a user UUID" pattern="[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}" /></label>

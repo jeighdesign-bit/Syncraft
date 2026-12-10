@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
+import { artworkResponse } from '../src/lib/objectLayers/artworkResponse.mjs';
 import * as history from '../src/lib/adminGenerationHistory.mjs';
 
 const retention = 3 * 86_400_000;
@@ -15,14 +16,14 @@ async function loadRoute(path, extras = {}) {
   const context = vm.createContext({ ...history, Response, Request, URL, Headers, Buffer, AbortSignal, createHash, Date, process: { env: {} }, console: { error() {}, warn() {} }, PROJECT_RETENTION_MS: retention, __import: async () => ({ default: sharp }), ...extras });
   return vm.runInContext(`${source}\n${path.includes('adminGalleryAuth') ? 'authenticateGalleryRequest' : 'GET'}`, context);
 }
-function dbMock(rows, { account = null, usage = [] } = {}) {
+function dbMock(rows, { account = null, usage = [], separate = [] } = {}) {
   const calls = [];
   let accounts = 0;
   const db = { auth: { admin: { getUserById: async () => { accounts++; return { data: { user: account } }; } } }, from(table) {
     const chain = {};
     for (const method of ['select', 'eq', 'gt', 'or', 'order', 'limit']) chain[method] = (...args) => { calls.push([table, method, ...args]); return chain; };
-    chain.maybeSingle = async () => ({ data: rows[0] || null });
-    chain.then = (resolve, reject) => Promise.resolve({ data: table === 'projects' ? rows : usage }).then(resolve, reject);
+    chain.maybeSingle = async () => ({ data: (table === 'credit_logs' ? separate : rows)[0] || null });
+    chain.then = (resolve, reject) => Promise.resolve({ data: table === 'projects' ? rows : table === 'credit_logs' ? separate : usage }).then(resolve, reject);
     return chain;
   } };
   return { db, calls, get accounts() { return accounts; } };
@@ -136,4 +137,75 @@ test('thumbnails are small WebP, full results retain native pixels, and preview 
   await get(req(`?id=${id}`)); assert.equal(downloads, 1);
   const full = await get(req(`?id=${id}&size=full`));
   assert.deepEqual(Buffer.from(await full.arrayBuffer()), image); assert.match(full.headers.get('cache-control'), /no-store/);
+});
+
+const separated = () => ({
+  id: 'd3ce37ad-7f08-4c8f-93b7-43e7220c9d83', user_id: userId,
+  version_id: 'eca8111d-0800-4797-87a7-d155f19cc111', model: 'layer-decomposition',
+  created_at: new Date().toISOString(), project: { ...project(), generated_image_url: null },
+});
+
+test('lists a completed Separate Art version without treating its project as a flat output', async () => {
+  const entry = separated(), mock = dbMock([project()], { separate: [entry] });
+  const get = await loadRoute('app/api/admin/generations/route.js', { authenticateGalleryRequest: admin, adminSupabase: mock.db });
+  const result = await (await get(req('?tool=separate_art&user=' + userId))).json();
+  assert.equal(result.projects.length, 1);
+  assert.equal(result.projects[0].id, entry.id);
+  assert.equal(result.projects[0].tool, 'separate_art');
+  assert.equal(result.projects[0].projectId, id);
+  assert.equal(result.projects[0].hasOutput, true);
+  assert.equal(result.projects[0].version_id, undefined);
+  assert.equal(mock.calls.some(c => c[0] === 'projects'), false);
+  assert.ok(mock.calls.some(c => c[0] === 'credit_logs' && c[1] === 'eq' && c[2] === 'feature' && c[3] === 'separate_art'));
+  assert.ok(mock.calls.some(c => c[0] === 'credit_logs' && c[1] === 'eq' && c[2] === 'transaction_status' && c[3] === 'succeeded'));
+  assert.ok(mock.calls.some(c => c[0] === 'credit_logs' && c[1] === 'gt' && c[2] === 'project.created_at'));
+  const mixed = await (await get(req())).json();
+  assert.deepEqual(mixed.projects.map(item => item.id), [entry.id, id]);
+});
+
+test('merges UTC timestamps from both sources without losing microseconds', () => {
+  const seconds = '2026-12-10T03:00:00';
+  const rows = [{ created_at: seconds + '.001Z', id: userId },
+    { created_at: seconds + '.001001+00:00', id }, { created_at: seconds + '+00:00', id }];
+  assert.deepEqual(rows.toSorted(history.newestHistoryFirst).map(row => row.created_at),
+    [seconds + '.001001+00:00', seconds + '.001Z', seconds + '+00:00']);
+});
+
+test('admin can inspect retained Separate Art output and individual layers', async () => {
+  const image = await sharp({ create: { width: 20, height: 30, channels: 4, background: '#ff2' } }).png().toBuffer();
+  const entry = separated(), mock = dbMock([], { separate: [entry], account: { email: 'owner@example.test' } });
+  const requests = [];
+  const get = async (projectId, versionId) => {
+    assert.equal(projectId, id);
+    assert.equal(versionId, entry.version_id);
+    return { state: 'ready', revision: 2, objects: [{ id: 0, name: 'Base artwork' }] };
+  };
+  const extra = { authenticateGalleryRequest: admin, adminSupabase: mock.db,
+    jobStore: projectId => {
+      assert.equal(projectId, id);
+      return { get, source: async () => image,
+        assets: async (...args) => ({ job: await get(...args) }),
+        layerImage: async (_project, _version, part) => { requests.push(part); return image; } };
+    },
+    layerOutputDocument: async assets => assets, renderToolSource: async () => image, artworkResponse,
+    fetchStoredAsset() { assert.fail('Separate Art media must use its saved job'); },
+  };
+  const query = '?tool=separate_art&id=' + entry.id;
+  const details = await loadRoute('app/api/admin/generations/route.js', extra);
+  const body = await (await details(req(query))).json();
+  assert.deepEqual(body.project.layers, [{ id: 0, name: 'Base artwork' }]);
+  assert.equal(body.project.activity[0].model, entry.model);
+  const media = await loadRoute('app/api/admin/generations/media/route.js', extra);
+  const full = await media(req(query + '&size=full'));
+  assert.deepEqual(Buffer.from(await full.arrayBuffer()), image);
+  assert.match(full.headers.get('cache-control'), /private, no-store/);
+  const layer = await media(req(query + '&kind=layer&part=0'));
+  assert.equal((await sharp(Buffer.from(await layer.arrayBuffer())).metadata()).format, 'webp');
+  assert.deepEqual(requests, [0]);
+  assert.equal((await media(req(query + '&kind=layer&part=invalid'))).status, 400);
+  const expired = dbMock([], { separate: [{ ...entry, project: { ...entry.project, created_at: '2020-01-01T00:00:00Z' } }] });
+  const expiredMedia = await loadRoute('app/api/admin/generations/media/route.js', { ...extra, adminSupabase: expired.db,
+    jobStore() { assert.fail('Expired assets must not be accessed'); },
+  });
+  assert.equal((await expiredMedia(req(query))).status, 404);
 });

@@ -53,6 +53,13 @@
 .activity { margin: 20px 0; }
 .activityRow { display: flex; justify-content: space-between; gap: 12px; border-top: 1px solid #283220; padding: 10px 0; font-size: 11px; overflow-wrap: anywhere; }
 .activityRow small { display: block; color: #8f9e81; margin-top: 6px; }
+.layers { margin: 16px 0; }
+.layers summary { cursor: pointer; color: #bdc9ad; font-size: 12px; font-weight: 650; }
+.layerGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; margin: 12px 0; }
+.layerGrid figure { min-width: 0; margin: 0; }
+.layerGrid a { display: block; aspect-ratio: 1; background: #1c2119; border: 1px solid #303926; border-radius: 8px; overflow: hidden; }
+.layerGrid img { height: 100%; width: 100%; object-fit: contain; }
+.layerGrid figcaption { color: #a4ab9e; font-size: 11px; margin-top: 5px; overflow-wrap: anywhere; }
 .error { color: #f4b2a8; }
 .spin { animation: spin 1.2s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
