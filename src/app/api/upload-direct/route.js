@@ -1,3 +1,4 @@
+import { enforceRateLimit } from '@/lib/rateLimit';
 import { NextResponse } from 'next/server';
 import { uploadToR2 } from '@/lib/cloudflare';
 import { adminSupabase } from '@/lib/supabase';
@@ -21,6 +22,9 @@ export async function POST(request) {
       return NextResponse.json({ error: `Unauthorized: ${error?.message || 'User not found'}` }, { status: 401 });
     }
 
+
+    const limit = await enforceRateLimit({ namespace: 'upload-direct', identifier: user.id, proposed: true });
+    if (!limit.success) return limit.response;
     const formData = await request.formData();
     const file = formData.get('file');
     

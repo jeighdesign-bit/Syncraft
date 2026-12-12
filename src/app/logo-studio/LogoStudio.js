@@ -1,5 +1,6 @@
 'use client';
 
+import { reportCooldown, useRateCooldown } from '@/lib/useRateCooldown';
 import CreditAmount from '@/components/CreditAmount';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -120,6 +121,7 @@ export default function LogoStudio({ projectId: initialId = null, initialExample
   const [compare, setCompare] = useState(false);
   const [editPrompt, setEditPrompt] = useState('');
   const [editing, setEditing] = useState(false);
+  const cooldown = useRateCooldown('logo');
   const [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
@@ -151,6 +153,7 @@ export default function LogoStudio({ projectId: initialId = null, initialExample
     if (!token) { setShowLogin(true); throw new Error('Sign in to save and create your logos.'); }
     const { response } = await fetchWithAuthRetry(url, { ...options, headers: { 'Content-Type': 'application/json' } }, token);
     const result = await response.json();
+    if (options?.method === 'POST' && url === '/api/logo-studio') reportCooldown('logo', response, result);
     if (!response.ok) throw new Error(result.error || 'Something went wrong. Please try again.');
     return result;
   }, [supabase]);
@@ -622,10 +625,10 @@ export default function LogoStudio({ projectId: initialId = null, initialExample
                   {!(editing && selected) && <div className={styles.promptOptions} role="group" aria-label="Number of logo options"><span>Options</span>{Array.from({ length: LOGO_BATCH_LIMIT }, (_, index) => index + 1).map(number => <button type="button" key={number} disabled={inputLocked} aria-pressed={generationCount === number} onClick={() => setCount(number)}>{number}</button>)}</div>}
                   {editing && selected && <span className={styles.promptMode}>Original preserved</span>}
                   <span className={styles.promptCost} aria-live="polite" aria-atomic="true"><CreditAmount amount={editing && selected ? LOGO_COST.edit : generationUnitCost * generationCount} unit="" /></span>
-                  <button className={styles.generate} disabled={inputLocked || enhancing || (editing && selected ? !editPrompt.trim() : !canGenerate) || !authReady} type="submit"
+                  <button className={styles.generate} disabled={cooldown > 0 || inputLocked || enhancing || (editing && selected ? !editPrompt.trim() : !canGenerate) || !authReady} type="submit"
                     aria-label={!canEditProject ? 'View-only project' : locked ? 'Creating logos' : editing && selected ? 'Apply edit' : `Generate ${generationCount} ${generationCount === 1 ? 'logo' : 'logos'}`}
                     title={!canEditProject ? 'View-only project' : locked ? 'Creating…' : editing && selected ? 'Apply edit' : missingBrandMessage || `Generate ${generationCount} ${generationCount === 1 ? 'logo' : 'logos'}`} aria-busy={locked} aria-describedby={missingBrandMessage ? 'logo-generation-requirement logo-prompt-cost' : 'logo-prompt-cost'}>
-                    {locked ? <Loader2 className={styles.spin} size={20} aria-hidden="true" /> : <ArrowUp size={20} strokeWidth={1.8} aria-hidden="true" />}
+                    {cooldown ? `${cooldown}s` : locked ? <Loader2 className={styles.spin} size={20} aria-hidden="true" /> : <ArrowUp size={20} strokeWidth={1.8} aria-hidden="true" />}
                   </button>
                 </div>
               </div>

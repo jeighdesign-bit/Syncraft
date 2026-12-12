@@ -124,6 +124,14 @@ async function loadSource(request, project, kind) {
 }
 
 export async function POST(request) {
+  let admission;
+  function schedule(work) {
+    const slot = admission;
+    after(async () => {
+      try { await work(); } finally { await slot?.finish?.(); }
+    });
+    admission = null;
+  }
   try {
     const { project, params, user } = await objectProject(request);
     const action = params.get('action');
@@ -224,8 +232,12 @@ export async function POST(request) {
           return Response.json({ code: 'INSUFFICIENT_CREDITS', error: separationCreditsError(creditCost).message }, { status: 403 });
         }
       }
+      if (!staged && !job.resumeSeparation) {
+        admission = await enforceRateLimit({ feature: 'separate', identifier: user.id, work: id });
+        if (!admission.success) return admission.response;
+      }
       const token = await store.claim(project.id, id);
-      if (token) after(async () => {
+      if (token) schedule(async () => {
         try {
           if (!(await store.hasStagedNativeLayers(project.id, id))) {
             await generateNanoBananaLayers({ store, projectId: project.id, job, token, apiKey });
@@ -274,8 +286,12 @@ export async function POST(request) {
         originalLayout ? 'complete-objects-v1' : 'object-frame-v1');
     }
     const id = job.id;
+    if (!reuseAttempt) {
+      admission = await enforceRateLimit({ feature: 'separate', identifier: user.id, work: id });
+      if (!admission.success) return admission.response;
+    }
     const token = await store.claim(project.id, id, { reassemble: Boolean(reuseAttempt) });
-    if (token) after(async () => {
+    if (token) schedule(async () => {
       try {
         await generateVelaLayers({ store, projectId: project.id, job, token, apiKey, originalLayout, reuseAttempt, repairAttempt });
       } catch (error) {
@@ -286,6 +302,7 @@ export async function POST(request) {
     });
     return Response.json(await store.get(project.id, id));
   } catch (error) { return errorResponse(error); }
+  finally { await admission?.finish?.(); }
 }
 
 export async function PATCH(request) {

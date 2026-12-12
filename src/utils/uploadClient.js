@@ -109,6 +109,9 @@ export async function uploadImageToStorage(file, { token, fileName, contentType 
     const urlRes = authResult.response;
     activeToken = authResult.token;
     const urlData = await readApiResponse(urlRes);
+    if (urlRes.status === 429 || urlData.code === 'RATE_LIMIT_SERVICE_UNAVAILABLE') {
+      throw Object.assign(new Error(urlData.error || 'Please wait before uploading again.'), { code: 'UPLOAD_LIMIT' });
+    }
     if (!urlRes.ok || !urlData.uploadUrl) throw new Error(urlData.error || "Failed to get upload URL");
 
     const putRes = await fetch(urlData.uploadUrl, {
@@ -120,7 +123,7 @@ export async function uploadImageToStorage(file, { token, fileName, contentType 
 
     return urlData.publicUrl;
   } catch (presignedErr) {
-    if (presignedErr?.code === "AUTH_SESSION_EXPIRED") throw presignedErr;
+    if (['AUTH_SESSION_EXPIRED', 'UPLOAD_LIMIT'].includes(presignedErr?.code)) throw presignedErr;
     if (presignedErr.message !== "LOCAL_SERVER_UPLOAD") {
       console.warn("[upload] Pre-signed upload failed, retrying server-side:", presignedErr.message);
     }

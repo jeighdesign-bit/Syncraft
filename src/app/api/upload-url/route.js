@@ -1,3 +1,4 @@
+import { enforceRateLimit } from '@/lib/rateLimit';
 import { NextResponse } from 'next/server';
 import { getUploadUrl } from '@/lib/cloudflare';
 import { adminSupabase } from '@/lib/supabase';
@@ -29,6 +30,9 @@ export async function POST(request) {
       return NextResponse.json({ error: `Unauthorized: ${error?.message || 'User not found'}` }, { status: 401 });
     }
 
+
+    const limit = await enforceRateLimit({ namespace: 'upload-url', identifier: user.id, proposed: true });
+    if (!limit.success) return limit.response;
     const safeName = sanitizeUploadFileName(fileName);
     const fullFileName = `users/${user.id}/${Date.now()}_${safeName}`;
 

@@ -1,3 +1,4 @@
+import { releaseFinishedLogo } from '@/lib/logoLimit';
 import { adminSupabase } from '@/lib/supabase';
 import { ownedLogoProject, refreshLogoJob } from '@/lib/logoStudioServer';
 import { LOGO_ACTIVE } from '@/lib/logoStudio.mjs';
@@ -23,7 +24,8 @@ export async function GET(request) {
       let project = await ownedLogoProject(row.user_id, row.id);
       for (const job of project.canvas_data.jobs.filter(item => LOGO_ACTIVE.includes(item.status))) {
         if (Date.now() - started > 120_000) break;
-        project = await refreshLogoJob(row.user_id, project, job.id); checked++;
+        project = await refreshLogoJob(row.user_id, project, job.id);
+        await releaseFinishedLogo(project, job.id); checked++;
       }
     } catch (err) { console.error('[Logo reconciliation]', err.message); errors++; }
   }

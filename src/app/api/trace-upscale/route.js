@@ -18,7 +18,7 @@ export async function POST(request) {
     const limit = await enforceRateLimit({
       namespace: `api:trace-upscale:${action}`,
       identifier: `${user.id}:${projectId}`,
-      max: action === 'status' ? 90 : 10,
+      max: action === 'status' ? 90 : 10, recover: action !== 'start',
       window: '60 s',
       windowMs: 60_000,
     });

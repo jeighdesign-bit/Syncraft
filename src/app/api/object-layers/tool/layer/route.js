@@ -125,8 +125,19 @@ export async function POST(request) {
     const row = current.review.find(item => item.ids[0] === Number(target));
     if (!row || isLayerHidden(row, current.review[0]?.designGroupHidden))
       throw layerError('Select a visible artwork layer.', 409);
-    const { claimed, job } = await store.claimLayerTool(project.id, id, user.id, operation, Number(revision));
-    if (claimed) after(() => processLayer({ store, job, project, user, operation, key, row, prompt }));
+    const admission = await enforceRateLimit({ feature: 'layer', identifier: user.id, work: operation });
+    if (!admission.success) return admission.response;
+    let scheduled = false;
+    try {
+      const { claimed, job } = await store.claimLayerTool(project.id, id, user.id, operation, Number(revision));
+      if (claimed) {
+        after(async () => {
+          try { await processLayer({ store, job, project, user, operation, key, row, prompt }); }
+          finally { await admission.finish?.(); }
+        });
+        scheduled = true;
+      }
+    } finally { if (!scheduled) await admission.finish?.(); }
     return accepted();
   } catch (error) { return errorResponse(error); }
 }

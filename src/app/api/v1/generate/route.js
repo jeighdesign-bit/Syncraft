@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { buildGarmentExtractionPrompt, buildGarmentExtractionSystemPrompt } from "@/lib/garmentPromptRules.mjs";
 import { buildGarmentExtractionInput } from "@/lib/garmentExtractionConfig.mjs";
 import { validateApiKey } from "@/services/b2b/authService";
-import { checkBalance, deductAndLog } from "@/services/b2b/billingService";
+import { enforceRateLimit, recordLimitEvent } from '@/lib/rateLimit';
+import { reserveGeneration, settleGeneration } from "@/services/b2b/billingService";
 import { fetchWithRetry } from "@/lib/fetchWithRetry";
 import { ESRGAN_ENDPOINT, esrganUpscaleInput } from "@/lib/esrganUpscale.mjs";
 import { RECRAFT_VECTORIZER } from "@/lib/recraftVectorizer.mjs";
@@ -30,7 +31,8 @@ const PROMPTS = {
 };
 
 export async function POST(request) {
-  let authResult;
+  let authResult, admission, reservation;
+  let completed = false;
   let B2B_CREDIT_COST = 40;
   let B2B_RAW_COST_USD = EXTRACTION_AND_UPSCALE_COST_USD + RECRAFT_VECTORIZER.costUsd;
   let mode = 'keep_artwork';
@@ -48,7 +50,7 @@ export async function POST(request) {
       return NextResponse.json({ error: authResult.error }, { status: 401 });
     }
 
-    const { company, wallet, apiKeyId } = authResult;
+    const { company, apiKeyId } = authResult;
 
     // 2. Parse Request
     const body = await request.json();
@@ -57,7 +59,10 @@ export async function POST(request) {
     const unavailable = universalUnavailableResponse(mode);
     if (unavailable) return unavailable;
 
-    if (!image_url) {
+    if (!['bg_remover', 'keep_artwork', 'extract_pattern', 'logo_trace'].includes(mode)) {
+      return NextResponse.json({ error: 'Invalid mode' }, { status: 400 });
+    }
+    if (typeof image_url !== 'string' || !image_url) {
       return NextResponse.json({ error: "Missing required field: image_url" }, { status: 400 });
     }
 
@@ -67,17 +72,25 @@ export async function POST(request) {
       B2B_RAW_COST_USD = 0.002;
     }
 
-    // 3. Check Billing Balance
-    const balanceResult = await checkBalance(wallet, B2B_CREDIT_COST);
-    if (!balanceResult.hasBalance) {
-      await deductAndLog(company.id, apiKeyId, 0, 0, `v1/generate[${mode}]`, false, balanceResult.error);
-      return NextResponse.json({ error: balanceResult.error }, { status: 402 }); 
+    const operation = request.headers.get('Idempotency-Key');
+    if (operation !== null && !/^[a-zA-Z0-9:._-]{1,128}$/.test(operation)) {
+      return NextResponse.json({ error: 'Invalid Idempotency-Key' }, { status: 400 });
+    }
+    admission = await enforceRateLimit({ feature: 'b2b', identifier: 'company-' + company.id,
+      work: operation || JSON.stringify([mode, image_url]) });
+    if (!admission.success) return admission.response;
+    const payload = url => ({ success: true, company: company.name, mode, credits_charged: B2B_CREDIT_COST,
+      image_url: url, type: mode === 'bg_remover' ? 'image/png' : 'image/svg+xml' });
+    reservation = await reserveGeneration({ company: company.id, keyId: apiKeyId, operation,
+      image: image_url, mode, cost: B2B_CREDIT_COST });
+    if (reservation.status === 'insufficient') return NextResponse.json({ error: 'Insufficient credits' }, { status: 402 });
+    if (reservation.status === 'success') return NextResponse.json(payload(reservation.url));
+    if (reservation.status !== 'reserved') {
+      return NextResponse.json({ error: 'Operation already submitted', status: reservation.status }, { status: 409 });
     }
 
-    // 4. Initialize AI Clients
     if (!process.env.FAL_KEY) throw new Error("FAL_KEY is missing.");
     const { fal } = await import("@fal-ai/client");
-
     let finalImageUrl = "";
 
     // ==========================================
@@ -160,36 +173,19 @@ export async function POST(request) {
     }
 
     // ==========================================
-    // SUCCESS: Deduct Credits & Return Payload
-    // ==========================================
-    console.log(`[B2B - ${company.name}] Generation complete. Deducting ${B2B_CREDIT_COST} credits...`);
-    await deductAndLog(company.id, apiKeyId, B2B_CREDIT_COST, B2B_RAW_COST_USD, `v1/generate[${mode}]`, true);
-
-    return NextResponse.json({
-      success: true,
-      company: company.name,
-      mode: mode,
-      credits_charged: B2B_CREDIT_COST,
-      image_url: finalImageUrl,
-      type: mode === 'bg_remover' ? 'image/png' : 'image/svg+xml'
-    });
-
+    if (!finalImageUrl) throw new Error('Provider output missing');
+    completed = true;
+    await settleGeneration(reservation.id, finalImageUrl, B2B_RAW_COST_USD);
+    return NextResponse.json(payload(finalImageUrl));
   } catch (error) {
-    const errorMsg = error.message || (error.body ? JSON.stringify(error.body) : JSON.stringify(error)) || "Unknown Error";
-    console.error("[B2B API Error]:", errorMsg);
-    
-    if (authResult?.isValid) {
-      await deductAndLog(
-        authResult.company.id, 
-        authResult.apiKeyId, 
-        0, 
-        B2B_RAW_COST_USD, 
-        `v1/generate[${mode}]`, 
-        false, 
-        errorMsg
-      );
+    if (error?.status === 429) await recordLimitEvent('provider', 'b2b');
+    // Never turn a lost success acknowledgement into a refund.
+    if (!completed && reservation?.status === 'reserved') {
+      try { await settleGeneration(reservation.id, null, B2B_RAW_COST_USD); }
+      catch { console.error('[B2B] Settlement needs review', reservation.id); }
     }
-
-    return NextResponse.json({ error: "Pipeline Error: " + errorMsg }, { status: 500 });
-  }
+    console.error('[B2B] Generation unavailable', reservation?.id, error.name);
+    return NextResponse.json({ error: 'Could not complete generation. Check operation status before retrying.',
+      operationId: reservation?.id }, { status: 503 });
+  } finally { await admission?.finish?.(); }
 }

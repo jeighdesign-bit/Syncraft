@@ -27,7 +27,7 @@ async function panel(props={}) {
   const callbacks=Object.fromEntries(['onExecuteTrace','onRetryVector','onResumeUpscale','onReferenceCategoryChange','onVectorColorsChange',
     'onOpenAiEdit','onOpenRemoveBg','onOpenErase','onOpenCrop','onEnterExtend','onProceedExtend','onCancelExtend',
     'onDownloadSvg','onDownloadPsd','onDownloadRaster','onDownloadAll','onOpenCompare','onOpenTopUp'].map(name=>[name,()=>{events.push(name);} ]));
-  const context=vm.createContext({...resolutionPolicy,...availability,UNIVERSAL_AVAILABLE:props.universalAvailable ?? availability.UNIVERSAL_AVAILABLE,CreditAmount,styles:{generationBar:'generation-bar',generateButton:'generate-action',compareBar:'compare-bar'},Select:'select',ObjectLayersAction:'ObjectLayersAction',React:react,memo:fn=>fn,useRef:current=>({current}),useState:value=>[value,()=>{}],CREDIT_COST,
+  const context=vm.createContext({ useRateCooldown: () => 0, reportCooldown() {}, ...resolutionPolicy,...availability,UNIVERSAL_AVAILABLE:props.universalAvailable ?? availability.UNIVERSAL_AVAILABLE,CreditAmount,styles:{generationBar:'generation-bar',generateButton:'generate-action',compareBar:'compare-bar'},Select:'select',ObjectLayersAction:'ObjectLayersAction',React:react,memo:fn=>fn,useRef:current=>({current}),useState:value=>[value,()=>{}],CREDIT_COST,
     REFERENCE_CATEGORIES,normalizeReferenceCategory,canResumeTraceUpscale,finalArtworkRaster,
     useExtractionModels:()=>({option:null,loading:false}),
     ...Object.fromEntries(['AdobeAppIcon','Download','Columns2','ChevronDown','FolderDown','Loader2','X','ImageMinus','Eraser','Scissors','Expand','WandSparkles','ArrowUp','Zap'].map(name=>[name,name])),

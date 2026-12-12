@@ -34,7 +34,7 @@ async function component(file, options = {}) {
   const changes = [];
   let stateIndex = 0;
   const icons = Object.fromEntries(['Shirt', 'PenTool', 'ScanLine', 'Image', 'LayoutDashboard', 'FolderOpen', 'FileText', 'Send', 'ShoppingBag', 'Menu', 'Scissors', 'Layers2', 'Spline'].map(name => [name, name]));
-  const context = vm.createContext({ ...icons, ...names, ...availability, CREDIT_COST, SEPARATE_ART_TOOL, VECTORIZER_WORKSPACE, MAX_DIRECT_UPLOAD_BYTES, pilotEnabled: false, module, exports: module.exports,
+  const context = vm.createContext({ useRateCooldown: () => 0, reportCooldown() {},  ...icons, ...names, ...availability, CREDIT_COST, SEPARATE_ART_TOOL, VECTORIZER_WORKSPACE, MAX_DIRECT_UPLOAD_BYTES, pilotEnabled: false, module, exports: module.exports,
     styles: new Proxy({}, { get: (_target, key) => key }), memo: fn => fn,
     useState(initial) {
       const index = stateIndex++;

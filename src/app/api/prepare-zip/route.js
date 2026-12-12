@@ -39,18 +39,10 @@ function assetFailureStatus(errors) {
 }
 
 export async function POST(request) {
+  let admission;
   try {
     const { user } = await authenticateRequest(request);
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-
-    const rateLimit = await enforceRateLimit({
-      namespace: "api:prepare-zip:user",
-      identifier: user.id,
-      max: 6,
-      window: "60 s",
-      windowMs: 60_000,
-    });
-    if (!rateLimit.success) return rateLimit.response;
 
     const { projectId, format: requestedFormat } = await request.json();
     const allFormats = requestedFormat === "all";
@@ -93,6 +85,8 @@ export async function POST(request) {
       return NextResponse.json({ success: true, cached: true, zipUrl: project.zip_url, fileName: `${baseName}.zip` });
     }
 
+    admission = await enforceRateLimit({ feature: 'zip', identifier: user.id, work: projectId });
+    if (!admission.success) return admission.response;
     // Independent reads should not consume sequential timeout
     // windows. Fetch in parallel, but publish nothing unless every file is
     // complete so users never receive a silently incomplete archive.
@@ -187,5 +181,7 @@ export async function POST(request) {
         ? "ZIP preparation timed out. Your files are safe; please retry Download All."
         : "Failed to prepare ZIP",
     }, { status: timedOut ? 504 : 500, headers: { "Cache-Control": "no-store" } });
+  } finally {
+    await admission?.finish?.();
   }
 }

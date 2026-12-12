@@ -4,7 +4,7 @@ import { adminSupabase } from "@/lib/supabase";
 import { chargeCreditsVerified, markCreditTransaction, recordProviderUsage, refundCreditVerified } from "@/lib/creditLedger";
 import { uploadToR2 } from "@/lib/cloudflare";
 import { CREDIT_COST } from "@/lib/pricing";
-import { enforceRateLimit } from "@/lib/rateLimit";
+import { enforceRateLimit, recordLimitEvent } from "@/lib/rateLimit";
 import { ESRGAN_ENDPOINT, esrganUpscaleInput } from "@/lib/esrganUpscale.mjs";
 import {
   DEFAULT_MAX_UPSCALED_IMAGE_BYTES,
@@ -35,6 +35,7 @@ async function inspectUpscaleImage(buffer) {
 }
 
 export async function POST(request) {
+  let admission;
   let userId;
   let projectId;
   let chargedThisRequest = false;
@@ -52,15 +53,6 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Unauthorized: invalid session' }, { status: 401 });
     }
     userId = user.id;
-
-    const rateLimit = await enforceRateLimit({
-      namespace: "api:upscale:user",
-      identifier: userId,
-      max: 3,
-      window: "60 s",
-      windowMs: 60_000,
-    });
-    if (!rateLimit.success) return rateLimit.response;
 
     ({ projectId } = await request.json());
     if (!projectId) {
@@ -130,6 +122,8 @@ export async function POST(request) {
       && project.credit_deducted === true
       && project.refunded !== true;
 
+    admission = await enforceRateLimit({ feature: 'upscale', identifier: userId, work: projectId });
+    if (!admission.success) return admission.response;
     if (!isPaidLegacyRepair) {
       const { data: claimed } = await adminSupabase
         .from("projects")
@@ -257,6 +251,7 @@ export async function POST(request) {
     return NextResponse.json({ success: true, upscaledUrl: durableUrl, projectId, repaired: isPaidLegacyRepair });
 
   } catch (error) {
+    if (error?.status === 429) await recordLimitEvent('provider', 'upscale');
     console.error(`[Upscale API Error]:`, error.message, error.body?.detail || "", error.requestId || "");
     let refunded = false;
     if (chargedThisRequest && chargeTransactionId && userId) {
@@ -297,5 +292,7 @@ export async function POST(request) {
         ? `AI provider authentication failed.${refunded ? " Your credits were refunded automatically." : ""}`
         : (error.message || 'Failed to upscale image');
     return NextResponse.json({ error: safeMessage, refunded }, { status: 500 });
+  } finally {
+    await admission?.finish?.();
   }
 }

@@ -15,7 +15,11 @@ export async function fetchWithRetry(url, options = {}, maxRetries = 3) {
 
       // 429 Too Many Requests is our main target for exponential backoff
       if (response.status === 429) {
-        throw new Error(`Rate limit exceeded (429)`);
+        const header = response.headers?.get('Retry-After');
+        const delay = header && /^\d+$/.test(header) ? Number(header) * 1000 : Date.parse(header || '') - Date.now();
+        await response.body?.cancel();
+        throw Object.assign(new Error('Rate limit exceeded (429)'), { status: 429, delay });
+
       }
 
       // Also retry on occasional 502/503/504 errors from API providers
@@ -34,7 +38,8 @@ export async function fetchWithRetry(url, options = {}, maxRetries = 3) {
         throw error;
       }
       // Exponential backoff: 1.5s, 3s, 6s... plus random jitter to prevent thundering herd
-      const delayMs = baseDelayMs * Math.pow(2, attempt - 1) + Math.random() * 500;
+      if (error.delay > 30000) throw error;
+      const delayMs = Math.max(error.delay || 0, baseDelayMs * Math.pow(2, attempt - 1) + Math.random() * 500);
       console.warn(`[fetchWithRetry] Attempt ${attempt} failed: ${error.message}. Retrying in ${Math.round(delayMs)}ms...`);
       await new Promise(resolve => setTimeout(resolve, delayMs));
     }

@@ -26,6 +26,7 @@ function harness() {
     '@/lib/rateLimit': { enforceRateLimit: async () => ({ success: true }) },
     '@/lib/logoStudio.mjs': logoStudio,
     '@/lib/logoStudioServer': service,
+    '@/lib/logoLimit': { releaseFinishedLogo: async () => {} },
     '@/lib/recraftVectorizer.mjs': { VECTORIZER_WORKSPACE },
     '@/lib/ssrf': { isOwnedStorageUrl: () => { throw new Error('Unexpected upload validation'); } },
   };

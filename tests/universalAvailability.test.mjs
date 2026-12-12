@@ -82,8 +82,8 @@ async function harness(route, { traceType = 'universal', method = 'POST', owner 
     ARTWORK_EDIT_COST:8,ARTWORK_EDIT_MODEL:'test-model',verifyArtworkEditState:()=>true,
     buildGarmentExtractionPrompt:()=> 'garment prompt',buildGarmentExtractionSystemPrompt:()=> 'garment system prompt',
     validateApiKey:async()=>({isValid:true,company:{id:'company',name:'Company'},wallet:{},apiKeyId:'key'}),
-    checkBalance:async()=>{calls.balance++;return {hasBalance:false,error:'INSUFFICIENT_CREDITS'};},
-    deductAndLog:async()=>{calls.writes++;},
+    reserveGeneration:async()=>{calls.balance++;return {status:'insufficient'};},
+    settleGeneration:async()=>{calls.writes++;},
   });
   Object.assign(context, projectRequestStubs(context.adminSupabase));
   const handler = vm.runInContext(`${source}\n${method}`,context);

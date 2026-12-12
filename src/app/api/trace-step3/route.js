@@ -3,7 +3,7 @@ import { Agent, fetch as fetchRecraft, FormData } from 'undici';
 import { uploadToR2 } from '@/lib/cloudflare';
 import { adminSupabase } from '@/lib/supabase';
 import { findLatestProjectCharge, recordProviderUsage } from '@/lib/creditLedger';
-import { enforceRateLimit } from '@/lib/rateLimit';
+import { enforceRateLimit, recordLimitEvent } from '@/lib/rateLimit';
 import { fetchStoredAsset } from '@/lib/storageDownload';
 import {
   DEFAULT_MAX_SVG_BYTES,
@@ -36,6 +36,7 @@ function failedToConnect(cause) {
 }
 
 export async function POST(request) {
+  let admission;
   let projectId;
   let userId;
   const startedAt = Date.now();
@@ -55,14 +56,6 @@ export async function POST(request) {
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     userId = user.id;
 
-    const rateLimit = await enforceRateLimit({
-      namespace: 'api:trace-step3:user',
-      identifier: userId,
-      max: 3,
-      window: '60 s',
-      windowMs: 60_000,
-    });
-    if (!rateLimit.success) return rateLimit.response;
     // ─────────────────────────────────────────────────────────────────────────
 
     const body = await request.json();
@@ -142,6 +135,8 @@ export async function POST(request) {
       : null;
 
     if (!vectorData) {
+      admission = await enforceRateLimit({ feature: 'vector', identifier: userId, work: projectId });
+      if (!admission.success) return admission.response;
       setStage('download-upscale');
       const { response: rasterImgRes, buffer: rawBuffer } = await fetchStoredAsset(
         project.upscaled_image_url,
@@ -280,7 +275,11 @@ export async function POST(request) {
           console.warn('[Step 3] Retrying vectorization', JSON.stringify({
             attempt, status: providerResponse?.status, cause: error.cause?.code ?? error.code,
           }));
-          await new Promise((resolve) => setTimeout(resolve, 1200));
+          const retry = providerResponse?.headers?.get('Retry-After');
+          const delay = retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : Date.parse(retry || '') - Date.now();
+          if (delay > deadline - Date.now() - 80000) throw error;
+          if (providerResponse?.status === 429) await recordLimitEvent('provider', 'vector');
+          await new Promise((resolve) => setTimeout(resolve, Math.max(1200, delay || 0)));
         }
       }
 
@@ -375,6 +374,7 @@ export async function POST(request) {
     setStage('complete');
     return NextResponse.json({ success: true, step: 3, svg_url: finalSvgUrl });
   } catch (error) {
+    if (error?.status === 429) await recordLimitEvent('provider', 'vector');
     const failure = {
       error: String(error.message || 'Unknown vectorization error').slice(0, 500),
       stage,
@@ -429,5 +429,7 @@ export async function POST(request) {
       },
       { status: timedOut ? 504 : networkFailed ? 503 : 500 },
     );
+  } finally {
+    await admission?.finish?.();
   }
 }

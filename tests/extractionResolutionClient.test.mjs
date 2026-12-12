@@ -18,7 +18,7 @@ function harness({ resolution = '1K', credits = 100, traceType = 'mockup', failu
   const logText = node => [node.textContent, ...node.children.map(logText)].join(' ');
   let balance = credits, noCredits = 0, project = { id: 'project', trace_type: traceType };
   const cost = policy.extractionCredits(resolution, traceType);
-  const context = vm.createContext({ ...policy, normalizeExtractionResolution: policy.extractionResolution,
+  const context = vm.createContext({ reportCooldown() {}, ...policy, normalizeExtractionResolution: policy.extractionResolution,
     AbortController, AbortSignal, Response, setTimeout, clearTimeout, TRACE_REQUEST_TIMEOUT_MS, traceTimeoutMessage, traceConnectionMessage,
     CREDIT_COST: { trace: 12, universal: 24 }, console: { error() {} }, document: { createElement: element },
     trackGenerationStart() {}, trackGenerationFailure() {}, trackGenerationSuccess() {},

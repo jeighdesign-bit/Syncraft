@@ -9,7 +9,7 @@ async function retryHarness(fetchImpl) {
   const states = [], requests = [];
   const source = (await readFile(new URL('../src/app/workspace/[id]/hooks/useTraceExecution.js', import.meta.url), 'utf8'))
     .replace(/^import[\s\S]*?;\r?\n/gm, '').replace(/export /g, '');
-  const context = vm.createContext({ ...resolutionPolicy, normalizeExtractionResolution: resolutionPolicy.extractionResolution, AbortController, setTimeout, clearTimeout, TRACE_REQUEST_TIMEOUT_MS,
+  const context = vm.createContext({ useRateCooldown: () => 0, reportCooldown() {},  ...resolutionPolicy, normalizeExtractionResolution: resolutionPolicy.extractionResolution, AbortController, setTimeout, clearTimeout, TRACE_REQUEST_TIMEOUT_MS,
     traceTimeoutMessage, traceConnectionMessage, CREDIT_COST: {}, console,
     trackGenerationStart() {}, trackGenerationFailure() {}, trackGenerationSuccess() {},
     useState: initial => { const i = states.push(initial) - 1; return [initial, value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },

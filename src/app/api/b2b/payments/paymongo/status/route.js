@@ -1,3 +1,4 @@
+import { enforceRateLimit } from '@/lib/rateLimit';
 import { NextResponse } from "next/server";
 import { adminSupabase } from "@/lib/supabase";
 
@@ -11,6 +12,9 @@ export async function GET(request) {
   const { data: { user }, error: authError } = await adminSupabase.auth.getUser(token);
   if (authError || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
+
+  const limit = await enforceRateLimit({ namespace: 'company-payment-status', identifier: user.id, proposed: true });
+  if (!limit.success) return limit.response;
   const paymentId = new URL(request.url).searchParams.get("paymentId");
   if (!paymentId) return NextResponse.json({ error: "Missing payment ID" }, { status: 400 });
 

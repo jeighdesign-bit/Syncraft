@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { adminSupabase } from '@/lib/supabase';
 import { authenticateRequest, PROJECT_ACCESS } from '@/lib/projectAccess';
 import { enforceRateLimit } from '@/lib/rateLimit';
-import { publicLogoProject, validateLogoOperation, UUID } from '@/lib/logoStudio.mjs';
+import { LOGO_ACTIVE, publicLogoProject, validateLogoOperation, UUID } from '@/lib/logoStudio.mjs';
+import { releaseFinishedLogo } from '@/lib/logoLimit';
 import { accessibleLogoProject, createLogoState, startLogoOperation, startLogoTextBatch, refreshLogoJob } from '@/lib/logoStudioServer';
 import { isOwnedStorageUrl } from '@/lib/ssrf';
 import { VECTORIZER_WORKSPACE } from '@/lib/recraftVectorizer.mjs';
@@ -13,7 +14,7 @@ export const maxDuration = 180;
 export async function GET(request) {
   const { user } = await authenticateRequest(request);
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  const limit = await enforceRateLimit({ namespace: 'logo-status', identifier: user.id, max: 100, window: '60 s', windowMs: 60_000 });
+  const limit = await enforceRateLimit({ namespace: 'logo-status', recover: true, identifier: user.id, max: 100, window: '60 s', windowMs: 60_000 });
   if (!limit.success) return limit.response;
   const { searchParams } = new URL(request.url);
   try {
@@ -29,7 +30,11 @@ export async function GET(request) {
     const authorized = await accessibleLogoProject(user.id, id);
     let project = authorized.project;
     // Reading a saved job may finish its existing output, never start a paid operation.
-    if (searchParams.get('job')) project = await refreshLogoJob(project.user_id, project, searchParams.get('job'));
+    if (searchParams.get('job')) {
+      const jobId = searchParams.get('job');
+      project = await refreshLogoJob(project.user_id, project, jobId);
+      await releaseFinishedLogo(project, jobId);
+    }
     return NextResponse.json({ project: publicLogoProject(project, authorized.access) }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 400 });
@@ -37,6 +42,7 @@ export async function GET(request) {
 }
 
 export async function POST(request) {
+  let admission;
   const { user } = await authenticateRequest(request);
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const limit = await enforceRateLimit({ namespace: 'logo-create', identifier: user.id, max: 12, window: '60 s', windowMs: 60_000 });
@@ -67,11 +73,19 @@ export async function POST(request) {
     if (!UUID.test(body.projectId || '')) throw new Error('Invalid project ID.');
     const input = validateLogoOperation(body);
     const { project, access } = await accessibleLogoProject(user.id, body.projectId, PROJECT_ACCESS.EDIT);
+    const work = project.id + ':' + input.requestId;
+    const state = project.canvas_data;
+    const replay = state.jobs?.some(job => job.id === input.requestId) || state.batches?.some(batch => batch.id === input.requestId);
+    if (replay) return NextResponse.json({ project: publicLogoProject(project, access) });
+    admission = await enforceRateLimit({ feature: input.operation === 'vectorize' ? 'vector' : 'logo', existingGuard: true, identifier: user.id, work });
+    if (!admission.success) return admission.response;
     const updated = body.action === 'generate-text-batch'
       ? await startLogoTextBatch(user.id, project, input, body.count)
       : await startLogoOperation(user.id, project, input);
+    if (updated.canvas_data?.jobs?.some(job => (job.batchId || job.id) === input.requestId &&
+        LOGO_ACTIVE.includes(job.status))) admission = null;
     return NextResponse.json({ project: publicLogoProject(updated, access) });
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 400 });
-  }
+  } finally { await admission?.finish?.(); }
 }

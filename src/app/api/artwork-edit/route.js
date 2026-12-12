@@ -1,7 +1,7 @@
 import { adminSupabase } from '@/lib/supabase';
 import { authenticateRequest, getProjectAccess, PROJECT_ACCESS } from '@/lib/projectAccess';
 import { universalUnavailableResponse } from '@/lib/universalAvailability.mjs';
-import { enforceRateLimit } from '@/lib/rateLimit';
+import { enforceRateLimit, finishSavedOperation } from '@/lib/rateLimit';
 import {
   chargeCreditsVerified,
   refundCreditVerified,
@@ -140,14 +140,17 @@ function serviceFor(userId) {
       }),
     refund: async (job, projectId) => {
       await verifyJob(projectId, job);
-      return refundCreditVerified({
+      const refund = await refundCreditVerified({
         chargeTransactionId: job.chargeId,
         reason: 'AI artwork edit failed',
         action: 'AI Edit refund',
       });
+      if (refund.refunded) await finishSavedOperation(job.actorId, 'edit', projectId + ':' + job.id);
+      return refund;
     },
     mark: async (job, projectId) => {
       await verifyJob(projectId, job);
+      await finishSavedOperation(job.actorId, 'edit', projectId + ':' + job.id);
       return markCreditTransaction({ transactionId: job.chargeId, status: 'succeeded' });
     },
     submit: (input) => providerRequest(ARTWORK_EDIT_MODEL, input),
@@ -185,6 +188,7 @@ function serviceFor(userId) {
 }
 
 async function handle(request, method) {
+  let admission;
   try {
     const { user } = await authenticateRequest(request);
     if (!user)
@@ -198,7 +202,7 @@ async function handle(request, method) {
     const limit = await enforceRateLimit({
       namespace: `api:artwork-edit:${method}`,
       identifier: `${user.id}:${input.projectId}`,
-      max: method === 'GET' ? 60 : 12,
+      max: method === 'GET' ? 60 : 12, recover: method !== 'POST',
       window: '60 s',
       windowMs: 60000,
     });
@@ -208,6 +212,10 @@ async function handle(request, method) {
       if (!project) return Response.json({ error: 'Project not found or access denied.' }, { status: 403 });
       const blocked = universalUnavailableResponse(project.trace_type);
       if (blocked) return blocked;
+      if (!project.canvas_data?.artwork_edits?.jobs?.some(job => job.id === input.requestId)) {
+        admission = await enforceRateLimit({ feature: 'edit', identifier: user.id, work: input.projectId + ':' + input.requestId });
+        if (!admission.success) return admission.response;
+      }
     }
     if (method === 'POST' && !process.env.FAL_KEY) throw unavailable();
     const service = serviceFor(user.id);
@@ -217,6 +225,7 @@ async function handle(request, method) {
         : method === 'POST'
           ? await service.generate({ ...input, actorId: user.id })
           : await service.change(input);
+    if (result.pending?.requestId === input.requestId && method === 'POST') admission = null;
     return Response.json(result, {
       status: result.pending ? 202 : 200,
       headers: { 'Cache-Control': 'private, no-store' },
@@ -247,7 +256,7 @@ async function handle(request, method) {
       },
       { status, headers: { 'Cache-Control': 'private, no-store' } },
     );
-  }
+  } finally { await admission?.finish?.(); }
 }
 export const GET = (request) => handle(request, 'GET');
 export const POST = (request) => handle(request, 'POST');

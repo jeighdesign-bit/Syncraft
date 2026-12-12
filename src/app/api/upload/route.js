@@ -1,3 +1,4 @@
+import { enforceRateLimit } from '@/lib/rateLimit';
 import { authenticateRequest } from '@/lib/projectAccess';
 import { NextResponse } from "next/server";
 import { universalUnavailableResponse } from "@/lib/universalAvailability.mjs";
@@ -11,6 +12,9 @@ export async function POST(request) {
     // NEVER trust userId from the request body — always verify server-side.
     const { user } = await authenticateRequest(request);
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const limit = await enforceRateLimit({ namespace: 'upload', identifier: user.id, proposed: true });
+    if (!limit.success) return limit.response;
+
     // ─────────────────────────────────────────────────────────────────────────
 
     const { imageUrl, traceType, projectName } = await request.json();

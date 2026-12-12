@@ -186,3 +186,10 @@ test('closing the view clears its save progress timer and never cancels the prov
   assert.equal(stopped, 1);
   assert.deepEqual(actions, ['save']);
 });
+
+test('upscale polling honors a longer server cooldown without resubmitting', async () => {
+  const h = harness([Object.assign(new Error('throttled'), { status: 429, retryAfter: 12 }), saved]);
+  await h.run({ existingOnly: true });
+  assert.deepEqual(h.actions, ['status', 'status']);
+  assert.deepEqual(h.waits, [12000]);
+});

@@ -1,5 +1,6 @@
 "use client";
 
+import { useRateCooldown } from '@/lib/useRateCooldown';
 import { memo, useRef, useState } from "react";
 import { Download, Columns2, FolderDown, Loader2, X, ImageMinus, Eraser, Scissors, Expand, WandSparkles, ArrowUp } from "lucide-react";
 import Select from '@/components/Select';
@@ -200,7 +201,8 @@ const PropertiesPanel = memo(function PropertiesPanel({
     }
   };
 
-  const traceButtonLabel = universalUnavailable
+  const cooldown = useRateCooldown('trace');
+  const traceButtonLabel = cooldown ? `Retry in ${cooldown}s` : universalUnavailable
     ? "Temporarily Unavailable"
     : loadingModels
     ? "Loading models..."
@@ -417,7 +419,7 @@ const PropertiesPanel = memo(function PropertiesPanel({
                 </Select>)}
               </div> : <div className={styles.generationDetails} data-sidebar-panel-only data-disabled={editsLocked || isBusy}>{generationDetails}</div>}
               <button type="button" className={styles.generateButton}
-                onClick={runTrace} disabled={editsLocked || isBusy || modelError || (!canRetryVector && !isCropped && !noCredits)}
+                onClick={runTrace} disabled={cooldown > 0 || editsLocked || isBusy || modelError || (!canRetryVector && !isCropped && !noCredits)}
                 aria-label={traceButtonLabel === 'Generate Now' ? `Generate now with ${generationName} at ${extractionResolution} for ${executionCost} credits` : traceButtonLabel}
                 title={traceButtonLabel === 'Generate Now' ? `${generationName} · ${executionCost} credits` : traceButtonLabel}
                 aria-busy={isBusy}>

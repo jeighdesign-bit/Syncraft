@@ -42,12 +42,7 @@ export async function POST(request) {
       window: "10 m",
       windowMs: 10 * 60_000,
     });
-    if (!rateLimit.success) {
-      return NextResponse.json(
-        { error: "Too many checkout attempts. Please try again later." },
-        { status: 429 },
-      );
-    }
+    if (!rateLimit.success) return rateLimit.response;
 
     const body = await request.json();
     const planKey = body.planKey || body.plan;

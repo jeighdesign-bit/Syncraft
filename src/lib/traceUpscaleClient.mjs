@@ -92,7 +92,8 @@ export async function waitForTraceUpscale({
         ].includes(error.code) || error.status === 429;
       if (!reconnectable || ++failures > 3) throw error;
       onProgress({ status: 'submitting', message: 'Reconnecting to your saved upscale job…' });
-      await wait(Math.min(10_000, failures * 2500), signal);
+      const minimum = error.status === 429 ? Number(error.retryAfter || 0) * 1000 : 0;
+      await wait(Math.max(minimum, Math.min(10_000, failures * 2500)), signal);
       continue;
     }
     if (state.status === 'none') {

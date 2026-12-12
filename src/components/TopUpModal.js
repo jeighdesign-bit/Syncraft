@@ -2,7 +2,7 @@
 
 import CreditAmount from '@/components/CreditAmount';
 import { memo, useState, useCallback, useEffect, useRef } from "react";
-import { X, Wallet, CheckCircle, Package, Mail, ArrowRight, History, CreditCard, QrCode, Clock3, Download } from "lucide-react";
+import { X, Wallet, CheckCircle, Package, Mail, ArrowRight, History, CreditCard, QrCode, Clock3, Download, Upload, CirclePlay, ChevronDown } from "lucide-react";
 import { toast } from "@/components/Toast";
 import { createClient } from "@/utils/supabase/client";
 import { CREDIT_PLANS } from "@/lib/paymentPlans";
@@ -43,6 +43,7 @@ const TopUpModal = memo(function TopUpModal({ show = true, user, supabase: supab
   const [step, setStep] = useState(initialStep);
   const [form, setForm] = useState({ plan: CREDIT_PLANS[initialPlanKey] ? initialPlanKey : "pro", screenshotFile: null });
   const [submitted, setSubmitted] = useState(false);
+  const [receiptGuideVisible, setReceiptGuideVisible] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isStartingPolar, setIsStartingPolar] = useState(false);
   const [activeTab, setActiveTab] = useState("plans");
@@ -53,6 +54,7 @@ const TopUpModal = memo(function TopUpModal({ show = true, user, supabase: supab
   const [qrPhData, setQrPhData] = useState(null);
   const [qrPaymentStatus, setQrPaymentStatus] = useState("pending");
   const checkoutRequest = useRef(null);
+  const receiptInput = useRef(null);
   const qrExpiry = useQrExpiry(qrPhData?.expiresAt, show && step === 'qr_display');
   const qrUnavailable = qrExpiry.expired || ["expired", "failed"].includes(qrPaymentStatus);
   const resetQrCheckout = useCallback(() => {
@@ -137,11 +139,16 @@ const TopUpModal = memo(function TopUpModal({ show = true, user, supabase: supab
     const deadline = qrExpiryTimestamp(qrPhData.expiresAt);
 
     const poll = async () => {
+      let delay = 3000;
       try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session?.access_token || controller.signal.aborted) return;
         const res = await fetch(`/api/payments/paymongo/status?localPaymentId=${encodeURIComponent(qrPhData.localPaymentId)}`, {
           signal: controller.signal,
+          headers: { Authorization: 'Bearer ' + session.access_token },
           cache: "no-store",
         });
+        delay = Math.max(delay, (Number(res.headers.get('Retry-After')) || 0) * 1000);
         const statusData = res.ok ? await res.json() : null;
         if (controller.signal.aborted) return;
         if (statusData?.status === 'paid') {
@@ -172,7 +179,7 @@ const TopUpModal = memo(function TopUpModal({ show = true, user, supabase: supab
       // Hide the QR at expiry, but briefly allow a payment made just before
       // expiry to finish confirming. Never mark a payment failed by the timer.
       if (!controller.signal.aborted && deadline != null && Date.now() < deadline + 60_000) {
-        timer = setTimeout(poll, 3000);
+        timer = setTimeout(poll, delay);
       }
     };
     poll();
@@ -180,7 +187,7 @@ const TopUpModal = memo(function TopUpModal({ show = true, user, supabase: supab
       controller.abort();
       clearTimeout(timer);
     };
-  }, [show, step, qrPhData, onCreditUpdated]);
+  }, [show, step, qrPhData, onCreditUpdated, supabase]);
 
   const handleStartPaymongoCheckout = useCallback(async () => {
     if (!user) {
@@ -386,8 +393,20 @@ const TopUpModal = memo(function TopUpModal({ show = true, user, supabase: supab
     }
   }, [form, user, supabase, previewOnly]);
 
+  const showBankTransfer = show && TEMPORARY_BANK_QR_ENABLED && activeTab === 'plans' && !submitted && step === 'bank_qr';
+  useEffect(() => {
+    if (!showBankTransfer) {
+      setReceiptGuideVisible(false);
+      return;
+    }
+    const timer = setTimeout(() => setReceiptGuideVisible(true), 1000);
+    return () => clearTimeout(timer);
+  }, [showBankTransfer]);
+
   if (!show) return null;
-  const cannotSubmit = previewOnly || !user?.email || !form.screenshotFile || isSubmitting;
+  const receiptFile = form.screenshotFile;
+  const hasReceipt = Boolean(receiptFile && Object.hasOwn(RECEIPT_EXTENSIONS, receiptFile.type));
+  const cannotSubmit = previewOnly || !user?.email || !hasReceipt || isSubmitting;
 
   return (
     <div className="modal-overlay" onClick={handleClose} style={{ padding: '24px' }}>
@@ -639,7 +658,7 @@ const TopUpModal = memo(function TopUpModal({ show = true, user, supabase: supab
                 </div>
               </div>
             </section>
-          ) : TEMPORARY_BANK_QR_ENABLED && step === 'bank_qr' ? (
+          ) : showBankTransfer ? (
             <section className={styles.paymentStep} aria-labelledby="bank-payment-heading">
               <div className={styles.paymentIntro}>
                 <div className={styles.qrIntroRow}>
@@ -649,6 +668,40 @@ const TopUpModal = memo(function TopUpModal({ show = true, user, supabase: supab
                 <h2 id="bank-payment-heading">GoTyme Bank Transfer</h2>
                 <p className={styles.qrSubtitle}>{PLAN_LABELS[form.plan]}</p>
               </div>
+
+              {receiptGuideVisible && (
+                <div className={styles.receiptGuideCard}>
+                  <details open className={styles.receiptGuide} onToggle={event => {
+                    const guide = event.currentTarget;
+                    const video = guide.querySelector('video');
+                    if (!guide.open) video?.pause();
+                    else video?.play().catch(() => {
+                      // Native controls remain available if the browser blocks playback.
+                    });
+                  }}>
+                    <summary>
+                      <CirclePlay size={20} aria-hidden="true" />
+                      <span>Watch how to upload and submit your receipt</span>
+                      <ChevronDown size={16} aria-hidden="true" />
+                    </summary>
+                    <video
+                      controls
+                      autoPlay
+                      muted
+                      loop
+                      playsInline
+                      src="/videos/gotyme-receipt-guide.mp4"
+                      poster="/videos/gotyme-receipt-guide.webp"
+                      aria-label="How to upload and submit your GoTyme receipt"
+                      width={1200}
+                      height={928}
+                    />
+                  </details>
+                  <p className={styles.receiptReminder}>
+                    To receive your credits, please <strong>upload your receipt</strong> and tap <strong>Submit Payment</strong>.
+                  </p>
+                </div>
+              )}
 
               <div className={styles.qrLayout}>
                 <div className={styles.qrCodeCard}>
@@ -671,23 +724,10 @@ const TopUpModal = memo(function TopUpModal({ show = true, user, supabase: supab
                   <ol className={styles.qrInstructions}>
                     <li><span>Scan the code in GoTyme, GCash, or Maya. In GCash, use <strong>Transfer → Local → Scan/Upload Bank QR</strong>.</span></li>
                     <li><span>Check that the recipient is <strong>Jay Luis Cano</strong> with account ending in <strong>5006</strong>, then enter the exact amount.</span></li>
-                    <li><span>Upload your receipt below. Credits go to the Syncraft account shown after verification.</span></li>
+                    <li><span>After paying, tap <strong>Upload receipt</strong> and choose your screenshot. Then tap <strong>Submit Payment</strong> to send it for verification.</span></li>
                   </ol>
 
-                  <div className={styles.bankProof}>
-                    <label className={styles.bankField}>
-                      <span>Syncraft account email</span>
-                      <input type="email" value={user?.email || ''} placeholder="Email on your Syncraft account" readOnly />
-                    </label>
-                    <label className={styles.bankField}>
-                      <span>Proof of payment</span>
-                      <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e => setForm(f => ({ ...f, screenshotFile: e.target.files[0] ?? null }))} />
-                    </label>
-                  </div>
                   <div className={styles.qrFooter}>
-                    <button type="button" className={styles.qrRegenerate} disabled={cannotSubmit} onClick={handleSubmit}>
-                      {isSubmitting ? 'Submitting…' : 'Submit Payment'}
-                    </button>
                     <button type="button" className={`${styles.close} ${styles.paymentBack} ${styles.qrBack}`} disabled={isSubmitting} onClick={() => setStep(2)}>
                       Back to Payment Methods
                     </button>
@@ -697,6 +737,46 @@ const TopUpModal = memo(function TopUpModal({ show = true, user, supabase: supab
             </section>
           ) : null}
         </div>
+        {showBankTransfer && (
+          <footer className={styles.receiptFooter}>
+            <div className={styles.receiptStatus}>
+              <strong>Proof of payment</strong>
+              <p className={receiptFile && !hasReceipt ? styles.receiptError : undefined} aria-live="polite">
+                {hasReceipt ? (
+                  <><CheckCircle size={14} aria-hidden="true" /><span title={receiptFile.name}>{receiptFile.name}</span></>
+                ) : receiptFile ? 'Choose a PNG, JPG, or WebP image.' : 'After paying, attach a PNG, JPG, or WebP receipt.'}
+              </p>
+              {hasReceipt && <p className={styles.receiptNext}>Tap Submit Payment to send it for review.</p>}
+            </div>
+            <div className={styles.receiptActions}>
+              <input
+                ref={receiptInput}
+                type="file"
+                accept={Object.keys(RECEIPT_EXTENSIONS).join(',')}
+                hidden
+                disabled={isSubmitting}
+                onChange={event => {
+                  const file = event.target.files?.[0];
+                  if (file) setForm(current => ({ ...current, screenshotFile: file }));
+                  event.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                className={hasReceipt ? styles.receiptSecondary : styles.receiptPrimary}
+                disabled={isSubmitting}
+                onClick={() => receiptInput.current?.click()}
+              >
+                <Upload size={16} aria-hidden="true" /> {hasReceipt ? 'Change receipt' : 'Upload receipt'}
+              </button>
+              {hasReceipt && (
+                <button type="button" className={styles.receiptPrimary} disabled={cannotSubmit} onClick={handleSubmit}>
+                  {isSubmitting ? 'Submitting…' : 'Submit Payment'}
+                </button>
+              )}
+            </div>
+          </footer>
+        )}
       </div>
     </div>
   );

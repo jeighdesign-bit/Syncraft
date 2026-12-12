@@ -1034,6 +1034,7 @@ async function logoRoutes(h, exportRoute = false) {
     }) },
     PROJECT_ACCESS: { OWNER: 'owner', EDIT: 'edit', VIEW: 'view' },
     authenticateRequest: async request => ({ user: { id: request.headers.get('x-test-user') } }),
+    LOGO_ACTIVE, releaseFinishedLogo: async () => {},
     enforceRateLimit: async () => ({ success: true }),
     NextResponse: { json: (body, options) => Response.json(body, options) },
     URL, Response, Buffer, crypto,

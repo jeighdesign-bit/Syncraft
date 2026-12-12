@@ -1,5 +1,6 @@
 'use client';
 
+import { reportCooldown, useRateCooldown } from '@/lib/useRateCooldown';
 import CreditAmount from '@/components/CreditAmount';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -55,6 +56,7 @@ export default function ArtworkEditModal({
   const candidateId = useRef(null);
   const [candidate, setCandidate] = useState(null);
   const [versions, setVersions] = useState([]);
+  const cooldown = useRateCooldown('edit');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [viewOriginal, setViewOriginal] = useState(false);
@@ -85,6 +87,7 @@ export default function ArtworkEditModal({
         },
       );
       const data = await response.json().catch(() => null);
+      if (method === 'POST') reportCooldown('edit', response, data);
       if (!response.ok || !data)
         throw Object.assign(
           new Error(
@@ -500,10 +503,10 @@ export default function ArtworkEditModal({
                 className={styles.commentSend}
                 aria-label={`Send comments for ${cost} credits`}
                 title={`Send comments · ${cost} credits`}
-                disabled={editControlsLocked || !comments.length || incompleteComments}
+                disabled={cooldown > 0 || editControlsLocked || !comments.length || incompleteComments}
                 onClick={generate}
               >
-                {busy === 'generating' ? <Loader2 size={15} className={styles.spin} /> : <>Send <CreditAmount amount={cost} unit="" /></>}
+                {cooldown ? `Retry in ${cooldown}s` : busy === 'generating' ? <Loader2 size={15} className={styles.spin} /> : <>Send <CreditAmount amount={cost} unit="" /></>}
               </button>
               <button
                 type="button"

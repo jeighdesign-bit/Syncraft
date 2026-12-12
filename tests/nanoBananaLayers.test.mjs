@@ -44,7 +44,7 @@ test('a Workspace upload opens directly in Separate Art and reopens its saved dr
   const uploadRoute = (await readFile(new URL('../src/app/api/upload/route.js', import.meta.url), 'utf8'))
     .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
   const upload = vm.runInNewContext(uploadRoute + '\nPOST', {
-    URL, NextResponse: Response, pilotEnabled: true, SEPARATE_ART_TOOL,
+    URL, NextResponse: Response, pilotEnabled: true, SEPARATE_ART_TOOL, enforceRateLimit: async () => ({ success: true }),
     authenticateRequest: () => ({ user }), universalUnavailableResponse: () => null,
     normalizeUserImageUrl: url => url, isAllowedStorageUrl: url => url === imageUrl,
     adminSupabase: { from: () => ({ insert: ([record]) => {

@@ -1,3 +1,4 @@
+import { enforceRateLimit } from '@/lib/rateLimit';
 import { NextResponse } from "next/server";
 import { adminSupabase } from "@/lib/supabase";
 import { getPaymongoAuthHeaders } from "@/lib/paymongo";
@@ -7,6 +8,12 @@ export const runtime = "nodejs";
 
 export async function GET(request) {
   try {
+    const token = request.headers.get('authorization')?.match(/^Bearer (.+)$/i)?.[1];
+    if (!token) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const { data: { user }, error: authError } = await adminSupabase.auth.getUser(token);
+    if (authError || !user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const limit = await enforceRateLimit({ namespace: 'payment-status', identifier: user.id, proposed: true });
+    if (!limit.success) return limit.response;
     const { searchParams } = new URL(request.url);
     const localPaymentId = searchParams.get("localPaymentId");
 
@@ -18,6 +25,7 @@ export async function GET(request) {
       .from("paymongo_payments")
       .select("*")
       .eq("id", localPaymentId)
+      .eq("user_id", user.id)
       .single();
 
     if (error || !payment) {

@@ -1,3 +1,4 @@
+import { enforceRateLimit, recordLimitEvent } from '@/lib/rateLimit';
 import { NextResponse } from "next/server";
 import { adminSupabase } from "@/lib/supabase";
 import { chargeCreditsVerified, markCreditTransaction, recordProviderUsage, refundCreditVerified } from "@/lib/creditLedger";
@@ -12,6 +13,7 @@ export const runtime = 'nodejs';
 export const maxDuration = 120; // Enough time for BG removal + R2 upload
 
 export async function POST(request) {
+  let admission;
   let userId = null;
   let projectId = null;
   let chargeTransactionId = null;
@@ -59,9 +61,11 @@ export async function POST(request) {
     }
     // ─────────────────────────────────────────────────────────────────────────
 
+    admission = await enforceRateLimit({ feature: 'background', identifier: userId, work: projectId, requestId: request.headers?.get?.("Idempotency-Key") });
+    if (!admission.success) return admission.response;
     try {
       const charge = await chargeCreditsVerified({
-        idempotencyKey: scopedProjectOperation(request),
+        idempotencyKey: scopedProjectOperation(request) || admission.billingKey,
         userId: user.id,
         projectId,
         feature: "background_removal",
@@ -69,6 +73,7 @@ export async function POST(request) {
         amount: CREDIT_COST.removeBg,
         metadata: { route: "api/remove-bg" },
       });
+      if (charge.replayed) return NextResponse.json({ error: 'This request was already submitted. Reopen the project to check its result.', code: 'ALREADY_SUBMITTED' }, { status: 409 });
       chargeTransactionId = charge.transactionId;
       isOwnerTest = charge.isOwnerTest;
     } catch (billingError) {
@@ -178,6 +183,7 @@ export async function POST(request) {
     });
 
   } catch (error) {
+    if (error?.status === 429) await recordLimitEvent('provider', 'background');
     console.error("[Remove BG] Error:", error);
 
     let refunded = false;
@@ -207,5 +213,7 @@ export async function POST(request) {
         ? `AI provider authentication failed (Unauthorized/Keys).${refunded ? ' Your credits were refunded automatically.' : ' Please contact support about the credit charge.'}`
         : (error.message || 'Failed to remove background');
     return NextResponse.json({ error: safeMessage, refunded }, { status: 500 });
+  } finally {
+    await admission?.finish?.();
   }
 }

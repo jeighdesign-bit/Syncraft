@@ -1,66 +1,19 @@
 import { createAdminClient } from '@/utils/supabase/service';
+import { createHash, randomUUID } from 'node:crypto';
 
-/**
- * Checks if the company's wallet has enough credits.
- */
-export async function checkBalance(wallet, requiredCredits) {
-  if (!wallet) {
-    return { hasBalance: false, error: 'Wallet not found.' };
-  }
-
-  if (wallet.balance_credits < requiredCredits) {
-    return { hasBalance: false, error: `Insufficient credits. Required: ${requiredCredits}, Available: ${wallet.balance_credits}` };
-  }
-
-  return { hasBalance: true };
+export async function reserveGeneration({ company, keyId, operation, image, mode, cost }) {
+  const fingerprint = createHash('sha256').update(JSON.stringify([mode, image, cost])).digest('hex');
+  const { data, error } = await createAdminClient().rpc('reserve_b2b_generation', {
+    company, key_id: keyId, operation: operation || randomUUID(), fingerprint,
+    endpoint: 'v1/generate[' + mode + ']', cost,
+  });
+  if (error || !data?.status) throw new Error('Reservation unavailable');
+  return data;
 }
 
-/**
- * Deducts credits from the wallet and logs the usage.
- * Only call this AFTER a successful generation.
- */
-export async function deductAndLog(companyId, apiKeyId, creditsToDeduct, rawCostUsd, endpoint, isSuccess, errorMessage = null) {
-  const supabase = createAdminClient();
-
-  try {
-    if (isSuccess) {
-      // Deduct credits from wallet
-      // We use Supabase RPC for atomic decrement to prevent race conditions, 
-      // but for MVP a simple read/write is okay if volume is low.
-      // Better: we can just use the standard update.
-      const { data: wallet } = await supabase
-        .from('b2b_wallets')
-        .select('balance_credits')
-        .eq('company_id', companyId)
-        .single();
-
-      if (wallet) {
-        await supabase
-          .from('b2b_wallets')
-          .update({ 
-            balance_credits: wallet.balance_credits - creditsToDeduct,
-            updated_at: new Date().toISOString()
-          })
-          .eq('company_id', companyId);
-      }
-    }
-
-    // Log the API usage regardless of success/failure
-    await supabase
-      .from('b2b_usage_logs')
-      .insert({
-        company_id: companyId,
-        api_key_id: apiKeyId,
-        status: isSuccess ? 'success' : 'failed',
-        credits_charged: isSuccess ? creditsToDeduct : 0, // Only charge on success
-        pipeline_cost_usd: rawCostUsd,
-        error_message: errorMessage,
-        endpoint_called: endpoint
-      });
-
-    return true;
-  } catch (error) {
-    console.error("[Billing Service] Failed to deduct and log:", error);
-    return false; // We don't throw, we just log it. In production, this should trigger an alert.
-  }
+export async function settleGeneration(receipt, url, providerCost) {
+  const { data, error } = await createAdminClient().rpc('settle_b2b_generation', {
+    receipt, output_url: url, provider_cost: providerCost,
+  });
+  if (error || data !== (url ? 'success' : 'failed')) throw new Error('Settlement unavailable');
 }

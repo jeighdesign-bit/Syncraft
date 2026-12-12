@@ -1,4 +1,5 @@
 "use client";
+import { reportCooldown } from '@/lib/useRateCooldown';
 import { getWorkspaceMode } from '@/lib/workspaceMode';
 import { readApiResponse } from '@/lib/apiResponse.mjs';
 import { normalizeReferenceCategory } from '@/lib/referenceCategories.mjs';
@@ -289,6 +290,7 @@ export default function Workspace() {
       });
       const data = await res.json();
       if (!res.ok) {
+        reportCooldown('upscale', res, data);
         if (data.error === "INSUFFICIENT_CREDITS") setShowTopUpModal(true);
         throw new Error(data.error === "UPSCALE_ALREADY_PROCESSING"
           ? "This upscale is already processing. Please refresh in a moment."

@@ -6,7 +6,7 @@ import { adminSupabase } from "@/lib/supabase";
 import { chargeCreditsVerified, findLatestProjectCharge, markCreditTransaction, recordProviderUsage, refundCreditVerified } from "@/lib/creditLedger";
 import { CREDIT_COST } from "@/lib/pricing";
 import { DEFAULT_EXTRACTION_RESOLUTION, extractionResolution, extractionCredits, verifyNative4K, MAX_NATIVE_4K_BYTES } from "@/lib/extractionResolution.mjs";
-import { enforceRateLimit } from "@/lib/rateLimit";
+import { enforceRateLimit, recordLimitEvent } from "@/lib/rateLimit";
 import { DEFAULT_MAX_IMAGE_BYTES, fetchWithSSRFProtection, getAllowedProviderHosts, getAllowedStorageHosts, isOwnedStorageUrl, normalizeUserImageUrl, validateUrlForSSRF } from "@/lib/ssrf";
 import { snapToAllowedAspectRatio } from "@/lib/aspectRatio";
 import { buildGarmentExtractionInput, garmentExtractionMode, shouldSaveGarmentExtractionServerSide } from "@/lib/garmentExtractionConfig.mjs";
@@ -22,6 +22,7 @@ export const runtime = 'nodejs';
 export const maxDuration = 300;
 
 export async function POST(request) {
+  let admission;
   let projectId;
   let userId;
   // Hoisted out of the try so the catch block can tell which step failed.
@@ -41,14 +42,6 @@ export async function POST(request) {
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     userId = user.id;
 
-    const rateLimit = await enforceRateLimit({
-      namespace: "api:trace:user",
-      identifier: userId,
-      max: 6,
-      window: "60 s",
-      windowMs: 60_000,
-    });
-    if (!rateLimit.success) return rateLimit.response;
     // ─────────────────────────────────────────────────────────────────────────
 
     const body = await request.json();
@@ -158,9 +151,11 @@ export async function POST(request) {
 
     // Deduction and the project-linked ledger receipt are committed together.
     if (step === 1) {
+      admission = await enforceRateLimit({ feature: 'trace', identifier: userId, work: projectId, requestId: request.headers?.get?.("Idempotency-Key") });
+      if (!admission.success) return admission.response;
       try {
         const charge = await chargeCreditsVerified({
-          idempotencyKey: scopedProjectOperation(request),
+          idempotencyKey: scopedProjectOperation(request) || admission.billingKey,
           userId: user.id,
           projectId,
           feature: "garment_logo_extract",
@@ -168,6 +163,7 @@ export async function POST(request) {
           amount: executionCost,
           metadata: { route: "api/trace", step: 1, trace_type: project.trace_type || null, resolution: selectedResolution },
         });
+        if (charge.replayed) return NextResponse.json({ error: 'This request was already submitted. Reopen the project to check its result.', code: 'ALREADY_SUBMITTED' }, { status: 409 });
         chargeTransactionId = charge.transactionId;
         isOwnerTest = charge.isOwnerTest;
         balanceAfter = charge.balanceAfter ?? null;
@@ -465,6 +461,7 @@ export async function POST(request) {
     return NextResponse.json({ error: "Invalid step parameter" }, { status: 400 });
 
   } catch (error) {
+    if (error?.status === 429) await recordLimitEvent('provider', 'trace');
     console.error(`[Trace API Error]:`, error.message);
 
     const failedCharge = chargeTransactionId
@@ -560,5 +557,7 @@ export async function POST(request) {
       refundedCredits: refundIssued ? executionCost : 0,
       balance: balanceAfter,
     }, { status: isProviderBalanceExhausted || isProviderNetworkFailure || isDownloadTimeout ? 503 : isProviderForbidden ? 422 : 500 });
+  } finally {
+    await admission?.finish?.();
   }
 }

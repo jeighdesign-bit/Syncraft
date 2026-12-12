@@ -28,6 +28,7 @@ function svgSignature(svgUrl) {
 }
 
 export async function POST(request) {
+  let admission;
   let uploadedPsdUrl = null;
   let projectId = null;
 
@@ -83,15 +84,8 @@ export async function POST(request) {
       });
     }
 
-    const rateLimit = await enforceRateLimit({
-      namespace: "api:prepare-psd:user",
-      identifier: user.id,
-      max: 3,
-      window: "5 m",
-      windowMs: 5 * 60_000,
-    });
-    if (!rateLimit.success) return rateLimit.response;
-
+    admission = await enforceRateLimit({ feature: 'psd', identifier: user.id, work: projectId });
+    if (!admission.success) return admission.response;
     const { response: svgResponse, buffer: svgBuffer } = await fetchWithSSRFProtection(project.svg_url, {
       allowedHosts: getAllowedStorageHosts(),
       maxBytes: DEFAULT_MAX_SVG_BYTES,
@@ -188,5 +182,7 @@ export async function POST(request) {
       return NextResponse.json({ error: "The layered PSD is too large to export safely." }, { status: 413 });
     }
     return NextResponse.json({ error: "Failed to prepare the layered PSD." }, { status: 500 });
+  } finally {
+    await admission?.finish?.();
   }
 }

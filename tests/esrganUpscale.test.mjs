@@ -120,8 +120,14 @@ test('B2B vector generation uses ESRGAN and the standard Recraft vectorizer', as
     buildGarmentExtractionSystemPrompt: () => 'system prompt',
     universalUnavailableResponse: () => null,
     validateApiKey: async () => ({ isValid: true, company: { id: 'company', name: 'Company' } }),
-    checkBalance: async () => ({ hasBalance: true }),
-    deductAndLog: async (_companyId, _apiKeyId, _credits, providerCost) => {
+    enforceRateLimit: async () => ({ success: true }),
+    reserveGeneration: async ({ cost }) => {
+      assert.equal(cost, 40);
+      return { status: 'reserved', id: 'receipt' };
+    },
+    settleGeneration: async (id, url, providerCost) => {
+      assert.equal(id, 'receipt');
+      assert.equal(url, 'https://provider.test/result.svg');
       assert.equal(providerCost, 0.164);
     },
     fetchWithSSRFProtection: async url => {

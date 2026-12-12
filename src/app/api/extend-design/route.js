@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { adminSupabase } from "@/lib/supabase";
 import { chargeCreditsVerified, markCreditTransaction, recordProviderUsage, refundCreditVerified } from "@/lib/creditLedger";
 import { uploadToR2 } from "@/lib/cloudflare";
-import { enforceRateLimit } from "@/lib/rateLimit";
+import { enforceRateLimit, recordLimitEvent } from "@/lib/rateLimit";
 import { DEFAULT_MAX_IMAGE_BYTES, DEFAULT_MAX_UPSCALED_IMAGE_BYTES, fetchWithSSRFProtection, getAllowedProviderHosts, getAllowedStorageHosts, isOwnedStorageUrl, validateUrlForSSRF } from "@/lib/ssrf";
 import { ANCHORS, BLEED_PERCENTS, RATIO_VALUES, SEED_MODES, evaluateExtend, evaluateExtendIntent } from "@/lib/aspectRatio";
 import { CREDIT_COST } from "@/lib/pricing";
@@ -235,6 +235,7 @@ async function buildFeatheredOriginal({ sharp, buffer, width, height, pads }) {
 }
 
 export async function POST(request) {
+  let admission;
   let userId = null;
   let projectId = null;
   let chargeTransactionId = null;
@@ -246,14 +247,6 @@ export async function POST(request) {
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     userId = user.id;
 
-    const rateLimit = await enforceRateLimit({
-      namespace: "api:extend-design:user",
-      identifier: userId,
-      max: 3,
-      window: "60 s",
-      windowMs: 60_000,
-    });
-    if (!rateLimit.success) return rateLimit.response;
     // ─────────────────────────────────────────────────────────────────────────
 
     const body = await request.json();
@@ -352,9 +345,11 @@ export async function POST(request) {
     // ============================================================
     // Everything above is free. Only now touch money.
     // ============================================================
+    admission = await enforceRateLimit({ feature: 'extend', identifier: userId, work: projectId, requestId: request.headers?.get?.("Idempotency-Key") });
+    if (!admission.success) return admission.response;
     try {
       const charge = await chargeCreditsVerified({
-        idempotencyKey: scopedProjectOperation(request),
+        idempotencyKey: scopedProjectOperation(request) || admission.billingKey,
         userId: user.id,
         projectId,
         feature: "extend_design",
@@ -362,6 +357,7 @@ export async function POST(request) {
         amount: CREDIT_COST.extend,
         metadata: { route: "api/extend-design", pads, result_aspect_ratio: resultAspectRatio },
       });
+      if (charge.replayed) return NextResponse.json({ error: 'This request was already submitted. Reopen the project to check its result.', code: 'ALREADY_SUBMITTED' }, { status: 409 });
       chargeTransactionId = charge.transactionId;
       isOwnerTest = charge.isOwnerTest;
     } catch (billingError) {
@@ -622,6 +618,7 @@ export async function POST(request) {
     });
 
   } catch (error) {
+    if (error?.status === 429) await recordLimitEvent('provider', 'extend');
     console.error("[Extend] Error:", error);
 
     let refunded = false;
@@ -657,5 +654,7 @@ export async function POST(request) {
         : (error.message || 'Failed to extend design');
     }
     return NextResponse.json({ error: safeMessage, refunded }, { status: 500 });
+  } finally {
+    await admission?.finish?.();
   }
 }

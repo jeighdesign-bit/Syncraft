@@ -1,3 +1,4 @@
+import { adminSupabase } from '@/lib/supabase';
 import { NextResponse } from "next/server";
 import { reconcilePendingDodoPayments } from "@/lib/dodoPaymentService";
 import { retryFailedDesaynscaleDeliveries } from "@/lib/eliteDesaynscalePromo";
@@ -21,8 +22,11 @@ export async function GET(request) {
     const desaynscaleDeliveries = deadline()
       ? { scanned: 0, sent: 0, failed: 0 }
       : await retryFailedDesaynscaleDeliveries({ deadline });
+    const released = deadline() ? null : await adminSupabase.rpc('release_stale_b2b_generations');
+    if (released?.error) console.error('[B2B] Pending generation recovery failed', released.error.code);
     return NextResponse.json({
-      success: result.errors === 0 && desaynscaleDeliveries.failed === 0,
+      b2bReleased: released?.data ?? null,
+      success: !released?.error && result.errors === 0 && desaynscaleDeliveries.failed === 0,
       elapsedSeconds: Number(((Date.now() - start) / 1000).toFixed(1)),
       ...result,
       desaynscaleDeliveries,

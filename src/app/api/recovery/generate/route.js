@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { universalUnavailableResponse } from "@/lib/universalAvailability.mjs";
 import { adminSupabase } from "@/lib/supabase";
 import { chargeCreditsVerified, markCreditTransaction, recordProviderUsage, refundCreditVerified } from "@/lib/creditLedger";
-import { enforceRateLimit } from "@/lib/rateLimit";
+import { enforceRateLimit, recordLimitEvent } from "@/lib/rateLimit";
 import { DEFAULT_MAX_IMAGE_BYTES, fetchWithSSRFProtection, getAllowedProviderHosts, getAllowedStorageHosts, isOwnedStorageUrl, normalizeUserImageUrl, validateUrlForSSRF } from "@/lib/ssrf";
 import { normalizeRecoveryAnalysis } from "@/lib/recovery";
 import { normalizedCorrelation, recoveryAspectRatioDrift } from "@/lib/recoveryPolicy.mjs";
@@ -195,6 +195,7 @@ async function refund(userId, projectId, chargeTransactionId, reason, validation
 }
 
 export async function POST(request) {
+  let admission;
   let charged = false;
   let projectId;
   let userId;
@@ -212,9 +213,6 @@ export async function POST(request) {
     const unavailable = universalUnavailableResponse();
     if (unavailable) return unavailable;
     userId = user.id;
-    const limit = await enforceRateLimit({ namespace: "api:recovery:generate", identifier: user.id, max: 3, window: "60 s", windowMs: 60_000 });
-    if (!limit.success) return limit.response;
-
     const body = await request.json();
     projectId = body.projectId;
     try { selectedResolution = extractionResolution(body.resolution); }
@@ -247,6 +245,8 @@ export async function POST(request) {
       ...(project.canvas_data || {}),
       universal_recovery: { ...recovery, status: "generating", resolution: selectedResolution },
     };
+    admission = await enforceRateLimit({ feature: 'recovery', identifier: userId, work: projectId });
+    if (!admission.success) return admission.response;
     const { data: locked, error: lockError } = await adminSupabase.from("projects")
       .update({ canvas_data: generatingCanvas, credit_deducted: true, refunded: false })
       .eq("id", projectId)
@@ -426,6 +426,7 @@ export async function POST(request) {
       analysis,
     });
   } catch (error) {
+    if (error?.status === 429) await recordLimitEvent('provider', 'recovery');
     const errorMessage = providerErrorMessage(error);
     const expectedValidationFailure = error?.code === "BACKGROUND_ONLY_VALIDATION_FAILED";
     if (expectedValidationFailure) {
@@ -454,5 +455,7 @@ export async function POST(request) {
       ...(error.validation ? { validation: error.validation } : {}),
       ...(error.providerRequestId ? { requestId: error.providerRequestId } : {}),
     }, { status: expectedQualityRejection ? 200 : error.status || 500 });
+  } finally {
+    await admission?.finish?.();
   }
 }

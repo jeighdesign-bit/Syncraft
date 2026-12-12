@@ -27,7 +27,7 @@ async function panel(props = {}) {
   const code = ts.transpileModule(source, { fileName: 'panel.jsx', compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS } }).outputText;
   const module = { exports: {} };
   const icons = Object.fromEntries(['AdobeAppIcon','Download','Columns2','ChevronDown','FolderDown','Loader2','X','ImageMinus','Eraser','Scissors','Expand','WandSparkles','ArrowUp','Zap'].map(name => [name, name]));
-  const context = vm.createContext({ ...resolutionPolicy, ...categories, ...icons, styles: {}, Select: 'select', ObjectLayersAction: 'ObjectLayersAction', finalArtworkRaster, module, exports: module.exports,
+  const context = vm.createContext({ useRateCooldown: () => 0, reportCooldown() {},  ...resolutionPolicy, ...categories, ...icons, styles: {}, Select: 'select', ObjectLayersAction: 'ObjectLayersAction', finalArtworkRaster, module, exports: module.exports,
     UNIVERSAL_AVAILABLE: true, UNIVERSAL_UNAVAILABLE_MESSAGE: '', isUniversalTraceType: value => typeof value === 'string' && value.startsWith('universal'),
     CreditAmount:'CreditAmount', memo: fn => fn, useRef: current => ({ current }), useState: initial => [initial, () => {}], CREDIT_COST: { universal: 24, trace: 12 }, canResumeTraceUpscale: () => false,
     useExtractionModels: () => ({ option: null, loading: false }),

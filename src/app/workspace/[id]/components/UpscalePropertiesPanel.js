@@ -1,5 +1,6 @@
 "use client";
 
+import { useRateCooldown } from '@/lib/useRateCooldown';
 import CreditAmount from '@/components/CreditAmount';
 import ObjectLayersAction from './ObjectLayersAction';
 import { memo, useEffect, useState } from "react";
@@ -61,7 +62,8 @@ const UpscalePropertiesPanel = memo(function UpscalePropertiesPanel({
   const hasResult = !!project?.generated_image_url && !legacyResult;
   const busy = status === "processing";
   const noCredits = userCredits !== null && userCredits < CREDIT_COST.upscale;
-  const generateLabel = busy ? "Generating…" : legacyResult ? "Restore Result (Free)" : noCredits ? "Buy More Credits" : "Generate Now";
+  const cooldown = useRateCooldown('upscale');
+  const generateLabel = cooldown ? `Retry in ${cooldown}s` : busy ? "Generating…" : legacyResult ? "Restore Result (Free)" : noCredits ? "Buy More Credits" : "Generate Now";
 
   useEffect(() => {
     if (!busy) {
@@ -137,7 +139,7 @@ const UpscalePropertiesPanel = memo(function UpscalePropertiesPanel({
         <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
           {!hasResult && (
             <GenerateButton
-              disabled={readOnly || busy}
+              disabled={cooldown > 0 || readOnly || busy}
               title={generateLabel}
               onClick={!legacyResult && noCredits ? onOpenTopUp : onGenerate}
               detail={!busy && !legacyResult && !noCredits ? <CreditAmount amount={CREDIT_COST.upscale} /> : undefined}

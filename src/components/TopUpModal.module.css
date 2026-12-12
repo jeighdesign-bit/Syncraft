@@ -90,14 +90,125 @@
 .qrRegenerate:disabled { opacity:.6; cursor:wait; }
 .qrRegenerate:focus-visible { outline:2px solid #c4d99f; outline-offset:3px; }
 .downloadQr { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:40px; margin-top:8px; color:#333b2e; font-size:12px; font-weight:600; }
-.bankProof { display:grid; gap:12px; margin-top:18px; }
-.bankField { display:grid; gap:6px; min-width:0; color:#d6dfc8; font-size:12px; }
-.bankField input { min-width:0; width:100%; padding:10px; border:1px solid #414a35; border-radius:8px; background:#151813; color:#e4e9dc; font:inherit; }
-.bankField input:focus-visible,.downloadQr:focus-visible { outline:2px solid #8da571; outline-offset:2px; }
-.bankField input::file-selector-button { margin-right:8px; padding:5px 8px; border:0; border-radius:4px; background:#30392a; color:#e4e9dc; font:inherit; cursor:pointer; }
+.downloadQr:focus-visible { outline:2px solid #8da571; outline-offset:2px; }
+.receiptGuideCard {
+  margin-bottom:16px;
+  border:1px solid #414a35;
+  border-radius:12px;
+  background:#1c1f18;
+  animation:receipt-guide-enter 320ms ease-out both;
+}
+@keyframes receipt-guide-enter {
+  from { opacity:0; transform:translateX(-16px); }
+  to { opacity:1; transform:translateX(0); }
+}
+@media(min-width:1360px) {
+  .receiptGuideCard {
+    position:fixed;
+    z-index:1;
+    top:max(36px, calc((100dvh - 840px) / 2 + 24px));
+    right:calc(50% + 400px);
+    width:min(488px, calc(50vw - 424px));
+    max-height:calc(100dvh - 72px);
+    overflow-y:auto;
+    margin:0;
+    box-shadow:0 12px 36px #0009;
+  }
+}
+@media(prefers-reduced-motion:reduce) {
+  .receiptGuideCard { animation:none; }
+}
+.receiptGuide summary {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  min-height:46px;
+  padding:10px 14px;
+  border-radius:11px;
+  color:#e4ebd6;
+  font-size:13px;
+  font-weight:600;
+  list-style:none;
+  cursor:pointer;
+}
+.receiptGuide summary::-webkit-details-marker { display:none; }
+.receiptGuide summary:hover { background:#252a20; }
+.receiptGuide summary:focus-visible { outline:2px solid #c4d99f; outline-offset:3px; }
+.receiptGuide summary span { flex:1; }
+.receiptGuide summary svg { flex-shrink:0; color:#c4d99f; }
+.receiptGuide[open] summary svg:last-child { transform:rotate(180deg); }
+.receiptGuide video {
+  display:block;
+  width:100%;
+  height:auto;
+  background:#111310;
+}
+.receiptReminder {
+  margin:0;
+  padding:14px 16px;
+  border-top:1px solid #414a35;
+  color:#e4ebd6;
+  font-size:14px;
+  line-height:1.5;
+  text-align:center;
+  text-wrap:balance;
+}
+.receiptReminder strong { color:#c4d99f; font-weight:650; }
+.receiptReminder strong:last-child { white-space:nowrap; }
+.receiptFooter {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:16px;
+  flex-shrink:0;
+  padding:16px 24px;
+  border-top:1px solid #4a5140;
+  background:#1c1f18;
+}
+.receiptStatus { min-width:0; }
+.receiptStatus strong { color:#eceee4; font-size:14px; font-weight:650; }
+.receiptStatus p {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  margin:4px 0 0;
+  color:#b5bdab;
+  font-size:12px;
+  line-height:1.5;
+}
+.receiptStatus p span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.receiptStatus p svg { flex-shrink:0; color:#c4d99f; }
+.receiptStatus .receiptError { color:#ffcf9b; }
+.receiptStatus .receiptNext { color:#d6dfc8; }
+.receiptActions { display:flex; gap:8px; }
+.receiptPrimary,.receiptSecondary {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  min-height:46px;
+  padding:10px 16px;
+  border:1px solid #c4d99f;
+  border-radius:9px;
+  background:#c4d99f;
+  color:#17200d;
+  font:inherit;
+  font-size:13px;
+  font-weight:650;
+  line-height:1.25;
+  cursor:pointer;
+}
+.receiptSecondary { border-color:#4a5140; background:#292e23; color:#e4ebd6; }
+.receiptPrimary:hover:not(:disabled) { background:#d6e8b7; }
+.receiptSecondary:hover:not(:disabled) { background:#363d2d; }
+.receiptActions button:focus-visible { outline:2px solid #c4d99f; outline-offset:3px; }
+.receiptActions button:disabled { opacity:.6; cursor:not-allowed; }
+.receiptActions svg { flex-shrink:0; }
 @media(max-width:600px) {
   .qrLayout { grid-template-columns:minmax(0,1fr); }
   .qrCodeCard { padding:20px; }
   .qrDetails { padding:18px; }
   .qrBack { min-height:44px; }
+  .receiptFooter { grid-template-columns:minmax(0,1fr); gap:10px; padding:12px 16px; }
+  .receiptActions button { flex:1; padding-inline:10px; }
 }

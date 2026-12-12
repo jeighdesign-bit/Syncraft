@@ -1,5 +1,6 @@
 'use client';
 
+import { reportCooldown, useRateCooldown } from '@/lib/useRateCooldown';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp, Loader2 } from 'lucide-react';
 import WorkspaceHeader from '@/components/WorkspaceHeader';
@@ -32,6 +33,7 @@ async function requestProject(url, body) {
   } : { cache: 'no-store' };
   const { response } = await fetchWithAuthRetry(url, init, token);
   const data = await readApiResponse(response);
+  if (body) reportCooldown('vector', response, data);
   if (!response.ok || !data.project) throw new Error(data.error || 'Could not open this vectorizer project.');
   return data.project;
 }
@@ -117,7 +119,8 @@ export default function VectorizerWorkspace({ initialProject }) {
   }
 
   const message = error || (!busy && latest?.error);
-  const canGenerate = Boolean(source && !readOnly && !generating && !busy && !result);
+  const cooldown = useRateCooldown('vector');
+  const canGenerate = Boolean(!cooldown && source && !readOnly && !generating && !busy && !result);
   const canDownload = Boolean(result && !busy);
   const activity = generating ? 'Vectorizing your artwork' : result ? 'Vector SVG ready' : 'Ready when you are';
   return <div className="app-container">
@@ -149,7 +152,7 @@ export default function VectorizerWorkspace({ initialProject }) {
                 aria-label={`Generate SVG with ${MODEL_NAME} for ${CREDIT_COST.logoVectorize} credits`}
                 title={`${MODEL_NAME} · ${CREDIT_COST.logoVectorize} credits`} aria-busy={generating}>
                 <span className={panelStyles.generateCircle}>
-                  {generating ? <Loader2 size={18} className="animate-spin" aria-hidden="true" /> : <ArrowUp size={20} strokeWidth={1.8} aria-hidden="true" />}
+                  {cooldown ? `${cooldown}s` : generating ? <Loader2 size={18} className="animate-spin" aria-hidden="true" /> : <ArrowUp size={20} strokeWidth={1.8} aria-hidden="true" />}
                 </span>
               </button>
             </div>

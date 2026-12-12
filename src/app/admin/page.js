@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import RateLimits from './RateLimits';
 import Link from "next/link";
 import { createBrowserClient } from "@supabase/ssr";
 import {
@@ -417,6 +418,8 @@ export default function AdminDashboard() {
           </div>
           <span className={styles.liveBadge}><i /> Live data</span>
         </section>
+
+        <RateLimits supabase={supabase} />
 
         <section className={styles.businessSection} aria-labelledby="syncraft-section-title">
           <div className={styles.businessHeading}>

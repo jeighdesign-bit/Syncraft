@@ -1,5 +1,6 @@
 'use client';
 
+import { reportCooldown } from '@/lib/useRateCooldown';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import BackToWorkspace from '@/components/BackToWorkspace';
@@ -38,6 +39,7 @@ export default function ObjectLayersWorkspace({ projectId, initialSettings }) {
     const response = await fetch(url, { ...init, cache: 'no-store', headers: { ...init.headers, Authorization: 'Bearer ' + session.access_token } });
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
+      if (query.action === 'separate') reportCooldown('separate', response, payload);
       throw Object.assign(new Error(payload.message || payload.error || 'The request failed. Please try again.'), { status: response.status, code: payload.code || payload.error });
     }
     return response;

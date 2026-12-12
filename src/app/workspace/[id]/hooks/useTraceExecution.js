@@ -1,5 +1,6 @@
 'use client';
 
+import { reportCooldown } from '@/lib/useRateCooldown';
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { DEFAULT_EXTRACTION_RESOLUTION, extractionResolution as normalizeExtractionResolution, extractionCredits, extractionDisplayName, supportsExtractionResolution } from '@/lib/extractionResolution.mjs';
 import { TRACE_REQUEST_TIMEOUT_MS, traceTimeoutMessage, traceConnectionMessage } from '@/lib/traceRequestPolicy.mjs';
@@ -123,6 +124,7 @@ export function useTraceExecution({
         throw sessionExpiredError(label);
       }
 
+      const requestId = globalThis.crypto?.randomUUID?.();
       const sendRequest = async (accessToken) => {
         const controller = new AbortController();
         const timeoutMs =
@@ -134,6 +136,7 @@ export function useTraceExecution({
             headers: {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${accessToken}`,
+              ...(requestId ? { 'Idempotency-Key': requestId } : {}),
             },
             body: JSON.stringify(body),
             signal: signal ? AbortSignal.any([signal, controller.signal]) : controller.signal,
@@ -192,8 +195,10 @@ export function useTraceExecution({
 
       if (!res.ok || data.success === false) {
         const err = new Error(data.message || data.error || `Error ${res.status}`);
+        if (url !== '/api/trace-upscale') reportCooldown('trace', res, data);
         err.code = data.code || data.error;
         err.status = res.status;
+        err.retryAfter = Number(data.retryAfter || res.headers?.get?.('Retry-After')) || 0;
         err.label = label;
         err.refunded = data.refunded === true;
         err.refundedCredits = typeof data.refundedCredits === 'number' ? data.refundedCredits : null;
@@ -509,7 +514,7 @@ export function useTraceExecution({
         if (error.refunded) {
           logToConsole(`[System] Generation failed. ${error.refundedCredits ?? executionCost} Credits have been refunded.`, 'success');
           if (typeof error.balance !== 'number' && balanceApplied) setUserCredits(prev => prev + executionCost);
-        } else if (project.trace_type !== 'universal' && !['step2', 'save2', 'step3'].includes(error.label))
+        } else if (error.status !== 429 && !['ALREADY_SUBMITTED', 'RATE_LIMIT_SERVICE_UNAVAILABLE'].includes(error.code) && project.trace_type !== 'universal' && !['step2', 'save2', 'step3'].includes(error.label))
           try {
             const {
               data: { session },
@@ -536,7 +541,7 @@ export function useTraceExecution({
 
         const displayMsg = isTimeout ? traceTimeoutMessage(error.label) : error.message;
 
-        const isExpectedRecoveryOutcome =
+        const isExpectedRecoveryOutcome = error.status === 429 || error.code === 'RATE_LIMIT_SERVICE_UNAVAILABLE' ||
           error.code?.startsWith('UPSCALE_') ||
           error.code?.startsWith('LOCAL_OPENAI_') ||
           error.code === 'INVALID_API_RESPONSE' ||
