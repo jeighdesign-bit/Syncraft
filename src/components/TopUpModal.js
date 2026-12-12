@@ -472,8 +472,8 @@ const TopUpModal = memo(function TopUpModal({ show = true, user, supabase: supab
                 {form.plan === 'tingi' && (
                   <p className={styles.paymentPlanNote}>
                     {TEMPORARY_BANK_QR_ENABLED
-                      ? 'Mini is available through GoTyme QR transfer.'
-                      : 'Mini is available through QR Ph using GCash, Maya, or a supported banking app.'}
+                      ? `${CREDIT_PLANS.tingi.label} is available through GoTyme QR transfer.`
+                      : `${CREDIT_PLANS.tingi.label} is available through QR Ph using GCash, Maya, or a supported banking app.`}
                   </p>
                 )}
               </div>
@@ -530,14 +530,14 @@ const TopUpModal = memo(function TopUpModal({ show = true, user, supabase: supab
                   className={styles.paymentMethod}
                   onClick={handleStartPolarCheckout}
                   disabled={previewOnly || !POLAR_CARD_PAYMENTS_AVAILABLE || isStartingPolar || isStartingQr || form.plan === 'tingi'}
-                  aria-label={form.plan === 'tingi' ? 'Card payments are unavailable for Mini' : POLAR_CARD_PAYMENTS_AVAILABLE ? 'Pay by Visa or Mastercard' : 'Card payments are being prepared'}
+                  aria-label={form.plan === 'tingi' ? `Card payments are unavailable for ${CREDIT_PLANS.tingi.label}` : POLAR_CARD_PAYMENTS_AVAILABLE ? 'Pay by Visa or Mastercard' : 'Card payments are being prepared'}
                   aria-describedby="card-payment-status"
                 >
                   <span className={styles.headingIcon}><CreditCard size={20} aria-hidden="true" /></span>
                   <span className={styles.paymentCopy}>
                     <span className={styles.paymentTitle}>
                       <strong>Card / International</strong>
-                      <span className={styles.paymentStatus}>{form.plan === 'tingi' ? 'Unavailable for Mini' : isStartingPolar ? 'Opening checkout…' : POLAR_CARD_PAYMENTS_AVAILABLE ? 'Secure checkout' : 'Setup in progress'}</span>
+                      <span className={styles.paymentStatus}>{form.plan === 'tingi' ? `Unavailable for ${CREDIT_PLANS.tingi.label}` : isStartingPolar ? 'Opening checkout…' : POLAR_CARD_PAYMENTS_AVAILABLE ? 'Secure checkout' : 'Setup in progress'}</span>
                     </span>
                     <span id="card-payment-status" className={styles.paymentDescription}>
                       {form.plan === 'tingi'

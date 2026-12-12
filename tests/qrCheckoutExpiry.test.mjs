@@ -178,6 +178,8 @@ test('consumer: temporary GoTyme QR accepts a receipt for manual review without 
   assert.equal(h.button('QR Ph (GCash & Maya)').props.disabled, true);
   assert.match(h.text(), /QR Ph \(GCash & Maya\)Unavailable/);
   assert.match(h.text(), /Temporary/);
+  assert.match(h.text(), /Tingi is available through GoTyme QR transfer/);
+  assert.match(h.text(), /Unavailable for Tingi/);
   await h.click('GoTyme Bank Transfer');
   assert.match(h.text(), /Proof of payment/);
   await h.advance(999);
