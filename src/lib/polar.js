@@ -1,6 +1,6 @@
 import "server-only";
 
-import { Polar } from "@polar-sh/sdk";
+import { createPolarClient } from "./polarClient.mjs";
 
 let polarClient;
 
@@ -9,7 +9,7 @@ export function getPolarClient() {
   if (!accessToken) throw new Error("POLAR_ACCESS_TOKEN is not configured");
 
   if (!polarClient) {
-    polarClient = new Polar({
+    polarClient = createPolarClient({
       accessToken,
       server: process.env.POLAR_ENVIRONMENT === "sandbox" ? "sandbox" : "production",
     });
