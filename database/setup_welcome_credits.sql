@@ -1,6 +1,5 @@
 -- Run after setup_auth.sql and setup_verified_credit_ledger.sql.
--- Signup bonus paused. Only accounts already marked pending before the pause
--- may finish claiming their grant by confirming their email.
+-- New verified signups receive 12 credits. No backfill for existing accounts.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
@@ -23,6 +22,28 @@ $$;
 ALTER TABLE public.profiles
   ADD COLUMN IF NOT EXISTS welcome_credits_pending boolean NOT NULL DEFAULT false;
 
+-- A profile owner must not be able to opt into the bonus by editing a flag.
+CREATE OR REPLACE FUNCTION public.protect_welcome_credit_eligibility()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = ''
+AS $$
+BEGIN
+  IF current_user IN ('anon', 'authenticated') THEN
+    RAISE EXCEPTION 'Welcome credit eligibility is managed at signup' USING ERRCODE = '42501';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.protect_welcome_credit_eligibility() FROM PUBLIC, anon, authenticated;
+
+CREATE OR REPLACE TRIGGER protect_welcome_credit_eligibility
+  BEFORE INSERT OR UPDATE OF welcome_credits_pending ON public.profiles
+  FOR EACH ROW WHEN (NEW.welcome_credits_pending)
+  EXECUTE FUNCTION public.protect_welcome_credit_eligibility();
+
 CREATE OR REPLACE FUNCTION public.grant_verified_welcome_credits()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -33,11 +54,20 @@ DECLARE
   welcome_amount constant integer := 12;
   new_balance integer;
 BEGIN
+  -- OAuth can insert an already-confirmed account. Email signups may confirm later.
+  IF NEW.email_confirmed_at IS NULL THEN
+    UPDATE public.profiles SET welcome_credits_pending = true WHERE id = NEW.id;
+    RETURN NEW;
+  END IF;
+
   UPDATE public.profiles
   SET credits = COALESCE(credits, 0) + welcome_amount,
       welcome_credits_pending = false
   WHERE id = NEW.id
-    AND welcome_credits_pending
+    AND (TG_OP = 'INSERT' OR welcome_credits_pending)
+    AND NOT EXISTS (
+      SELECT 1 FROM public.credit_logs WHERE idempotency_key = 'welcome_credits:' || NEW.id
+    )
   RETURNING credits INTO new_balance;
 
   IF FOUND THEN
@@ -55,6 +85,12 @@ END;
 $$;
 
 REVOKE EXECUTE ON FUNCTION public.grant_verified_welcome_credits() FROM PUBLIC, anon, authenticated;
+
+-- AFTER INSERT triggers run alphabetically. on_auth_user_created creates the profile first.
+CREATE OR REPLACE TRIGGER on_auth_user_welcome_signup
+  AFTER INSERT ON auth.users
+  FOR EACH ROW WHEN (NEW.email IS NOT NULL AND NOT NEW.is_anonymous)
+  EXECUTE FUNCTION public.grant_verified_welcome_credits();
 
 CREATE OR REPLACE TRIGGER on_auth_user_welcome_credits
   AFTER UPDATE OF email_confirmed_at ON auth.users
