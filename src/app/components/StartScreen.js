@@ -31,6 +31,7 @@ import LoginModal from "./LoginModal";
 import NewProjectModal from "./NewProjectModal";
 import WorkspaceSidebar from "./WorkspaceSidebar";
 import WorkspaceUploadCard from "./WorkspaceUploadCard";
+import PrintShopSpotlight from "./PrintShopSpotlight";
 import WorkspaceRightPanel from "./WorkspaceRightPanel";
 import LogoStudioIcon from "@/components/LogoStudioIcon";
 import OnboardingModal from "./OnboardingModal";
@@ -47,6 +48,9 @@ import WhySyncraft from "./WhySyncraft";
 import CommunityShowcase from "./CommunityShowcase";
 import CommunitySubmissionModal from "../community/CommunitySubmissionModal";
 import ToolAnnouncement from "./LogoStudioAnnouncement";
+import SeparateArtIntro from "./SeparateArtIntro";
+import WorkspaceWordmark from "./WorkspaceWordmark";
+import { workspaceIntro, dismissWorkspaceIntro } from "@/lib/workspaceIntro.mjs";
 import { getSignInDestination } from "@/lib/authNavigation.mjs";
 
 const landingNavItems = [
@@ -147,7 +151,7 @@ function SocialIcon({ name }) {
   );
 }
 
-export default function StartScreen({ workspaceRoute = false, initialUser = null, sessionPending = false }) {
+export default function StartScreen({ workspaceRoute = false, initialUser = null, sessionPending = false, welcomeCredits = 0 }) {
   const router = useRouter();
   const supabase = createClient();
   const fileInputRef = useRef(null);
@@ -197,32 +201,16 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
   const [onboarding, setOnboarding] = useState(null);
   const onboardingUserId = user?.id;
   const signedInUserId = initialUser?.id;
-  const signedInUserCreatedAt = initialUser?.created_at;
   useEffect(() => {
-    if (!workspaceRoute || !onboardingUserId || onboardingUserId !== signedInUserId) return;
-
-    const accountAge = Date.now() - Date.parse(signedInUserCreatedAt);
-    const isNew = accountAge >= 0 && accountAge < 60_000;
-    if (!isNew) return;
-
-    const key = `syncraft:onboarding:intro:${onboardingUserId}`;
-    try {
-      if (localStorage.getItem(key) || localStorage.getItem("onboarding_seen") ||
-          localStorage.getItem(`syncraft:onboarding:welcome-credits:${onboardingUserId}`)) return;
-    } catch {
-      // The welcome can still be shown if browser storage is unavailable.
+    if (!workspaceRoute || !onboardingUserId || onboardingUserId !== signedInUserId) {
+      setOnboarding(null);
+      return;
     }
-    setOnboarding({ userId: onboardingUserId, key });
-  }, [workspaceRoute, onboardingUserId, signedInUserId, signedInUserCreatedAt]);
+    setOnboarding(workspaceIntro(initialUser, welcomeCredits, window));
+  }, [workspaceRoute, onboardingUserId, signedInUserId, initialUser, welcomeCredits]);
 
   const dismissOnboarding = useCallback(() => {
-    if (onboarding) {
-      try {
-        localStorage.setItem(onboarding.key, "1");
-      } catch {
-        // Dismiss this visit even if browser storage is unavailable.
-      }
-    }
+    if (onboarding) dismissWorkspaceIntro(onboarding, window);
     setOnboarding(null);
   }, [onboarding]);
   const [activeLandingSection, setActiveLandingSection] = useState(null);
@@ -665,6 +653,11 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
     setShowModal(true);
   };
 
+  const openVectorizer = () => {
+    if (user) vectorizerInputRef.current?.click();
+    else setShowLoginModal(true);
+  };
+
   const openExtractionWithFile = (file) => {
     const category = extractionCategoryRef.current;
     if (!category || !file) return;
@@ -726,10 +719,10 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
                 containerRef.current?.scrollTo({ top: 0, behavior });
                 window.scrollTo({ top: 0, behavior });
               }}
-              aria-label="Syncraft V3.0: back to the top of the homepage"
+              aria-label="Syncraft PRO: back to the top of the homepage"
             >
-              <img src="/logo.svg" alt="" width={112} height={20} />
-              <span className="landing-home-logo__version">V3.0</span>
+              <WorkspaceWordmark alt="" />
+              <span className="landing-home-logo__version">PRO</span>
             </button>
           </div>
 
@@ -776,10 +769,7 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
               return;
             }
             if (action === "logo") router.push("/logo-studio");
-            else if (action === VECTORIZER_WORKSPACE) {
-              if (user) vectorizerInputRef.current?.click();
-              else setShowLoginModal(true);
-            }
+            else if (action === VECTORIZER_WORKSPACE) openVectorizer();
             else if (action === SEPARATE_ART_TOOL) {
               if (user) router.push("/workspace/separate-art");
               else setShowLoginModal(true);
@@ -795,12 +785,12 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
       )}
 
       {isWorkspace && <WorkspaceRightPanel />}
-      {isWorkspace && <div className="workspace-mobile-heading"><img src="/logo.svg" alt="Syncraft" width="112" height="20" /></div>}
+      {isWorkspace && <div className="workspace-mobile-heading"><WorkspaceWordmark /></div>}
 
       {/* FULL WIDTH HERO SECTION */}
       <div className="home-hero-backdrop">
         <div className={isWorkspace ? "workspace-announcement" : undefined}>
-        <ToolAnnouncement separateArt={isWorkspace && pilotEnabled} />
+          <ToolAnnouncement separateArt={pilotEnabled} />
         </div>
         <div className="home-hero-content" style={isWorkspace ? undefined : { maxWidth: "1200px", margin: "0 auto", padding: "0 20px", position: "relative", zIndex: 2 }}>
 
@@ -923,6 +913,7 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
               <HeroShowcase />
             )}
           </div>
+          {isWorkspace && !sessionPending && <PrintShopSpotlight key={user?.id} onVectorize={openVectorizer} />}
         </div>
 
       </div>
@@ -934,7 +925,11 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
         <CommunityShowcase />
         <div id="creative-tools"><EduSection /></div>
         <WhySyncraft />
-        <SamplesSection />
+        <SamplesSection onTrySeparateArt={() => {
+          if (user) return router.push("/workspace/separate-art");
+          setLoginReturnTo("/workspace/separate-art");
+          handleLogin();
+        }} />
         <PricingSection
           isSignedIn={Boolean(user)}
           onSelectPlan={(planKey) => {
@@ -969,12 +964,19 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
         }} />
 
         {/* ─── Modals ────────────────────────────────────────────────────────── */}
+        {isWorkspace && !sessionPending && onboarding && onboarding.userId === user?.id &&
+          !showModal && !showCommunityModal && !showTopUpModal &&
+          !showLoginModal && !isUploading && !openingTool && !isDraggingGlobal && (
+            onboarding.kind === "welcome"
+              ? <OnboardingModal show welcomeCredits={welcomeCredits} onClose={dismissOnboarding} />
+              : pilotEnabled && <SeparateArtIntro onClose={dismissOnboarding} />
+          )}
         {showCommunityModal && <CommunitySubmissionModal onClose={() => setShowCommunityModal(false)} returnTo={workspaceRoute ? '/workspace?community=submit' : '/?community=submit'} />}
         <NewProjectModal
           key={sidebarModalCategory || "default"}
           show={showModal}
           initialCategory={sidebarModalCategory}
-          selectedImageName={pendingFile?.name}
+          selectedImage={pendingFile}
           projectName={modalProjectName} setProjectName={setModalProjectName}
           traceType={modalTraceType} setTraceType={setModalTraceType}
           isUploading={isUploading}
@@ -993,11 +995,6 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
           onSelectBgRemover={() => {
             bgRemoveInputRef.current.click();
           }}
-        />
-
-        <OnboardingModal
-          show={Boolean(onboarding && onboarding.userId === user?.id && !showTopUpModal)}
-          onClose={dismissOnboarding}
         />
 
         <TopUpModal
@@ -1041,8 +1038,8 @@ export default function StartScreen({ workspaceRoute = false, initialUser = null
           <div className="site-footer-main">
             <div className="site-footer-brand">
               <div className="site-footer-brand-lockup">
-                <img className="site-footer-logo" src="/logo.svg" alt="Syncraft" width={112} height={20} />
-                <span className="site-footer-logo-version">V3.0</span>
+                <WorkspaceWordmark />
+                <span className="site-footer-logo-version">PRO</span>
               </div>
               <p>AI-powered production tools for clean SVG tracing, background removal, upscaling, and print-ready artwork delivery.</p>
               <address id="business-address" style={{ fontStyle: "normal" }}>

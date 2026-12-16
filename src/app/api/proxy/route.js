@@ -107,16 +107,19 @@ export async function GET(request) {
       let text = buffer.toString('utf8');
       if (text.includes('inkscape:label='))
         text = text.replace(/\sinkscape:label=["'][^"']*["']/g, '');
-      buffer = Buffer.from(text, 'utf8');
-    }
-    if (preview && (!svg || svgBitmap)) {
-      if (svg) {
+      if (preview) {
         try {
-          assertSafeSvg(buffer.toString('utf8'));
+          assertSafeSvg(text);
         } catch {
           return new NextResponse('Unsupported SVG preview content', { status: 415 });
         }
+        if (!svgBitmap) {
+          extraHeaders['Content-Security-Policy'] = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
+        }
       }
+      buffer = Buffer.from(text, 'utf8');
+    }
+    if (preview && (!svg || svgBitmap)) {
       const sharp = (await import('sharp')).default;
       const image = sharp(buffer, { limitInputPixels: 128_000_000 }).timeout({ seconds: 30 });
       const metadata = await image.metadata();

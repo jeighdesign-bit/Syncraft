@@ -1,4 +1,5 @@
 import Link from "next/link";
+import WorkspaceWordmark from "./WorkspaceWordmark";
 import { ArrowRight } from "lucide-react";
 import styles from "./SeoLandingPage.module.css";
 
@@ -7,7 +8,7 @@ export default function SeoLandingPage({ eyebrow, title, description, ctaHref = 
     <main className={styles.page}>
       <header className={styles.header}>
         <Link href="/" className={styles.brand} aria-label="Syncraft home">
-          <img src="/logo.svg" alt="Syncraft" width="154" height="38" />
+          <WorkspaceWordmark />
         </Link>
       </header>
 
@@ -23,7 +24,7 @@ export default function SeoLandingPage({ eyebrow, title, description, ctaHref = 
       <footer className={styles.footer}>
         <div className={styles.footerMainRow}>
           <div className={styles.footerBrand}>
-            <img src="/logo.svg" alt="Syncraft" width="142" height="35" />
+            <WorkspaceWordmark />
             <span>© 2024–2026</span>
           </div>
           <nav className={styles.footerLinks} aria-label="Footer navigation">

@@ -116,7 +116,7 @@ async function setup(t, { failFirstEdit = false, failFirstRemoval = false, unreg
     artworkResponse,
     process: { env: { OBJECT_LAYERS_PROVIDER: 'vela' } },
     getSeparateArtSettings: () => getSeparateArtSettings('vela'),
-    NANO_BANANA_LAYER_MODEL: 'google/nano-banana-3/layer-decomposition',
+    NANO_BANANA_LAYER_MODEL: 'gemini-nano-banana-3', LEGACY_FAL_LAYER_MODEL: 'google/nano-banana-3/layer-decomposition',
     sharp, Response, layerError, needsFreshVelaSheet, rasterChoices, normalizeSource, responseToLimitedBuffer, upgradeRecoveredDesign,
     artworkExportName, artworkImageFormat, encodeArtworkImage, layerOutputDocument, renderToolSource, sheetOutputScale,
     isOwnedStorageUrl: url => url === 'hd',

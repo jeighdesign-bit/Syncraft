@@ -17,7 +17,7 @@ import { objectProject, errorResponse } from '@/lib/objectLayers/request';
 import { artworkResponse } from '@/lib/objectLayers/artworkResponse.mjs';
 import { isLocalOpenAiRequest, localOpenAiModel, readLocalOpenAiKey } from '@/lib/localOpenAiExtraction.mjs';
 import { generateVelaLayers } from '@/lib/objectLayers/generateVelaLayers.mjs';
-import { generateNanoBananaLayers, NANO_BANANA_LAYER_MODEL } from '@/lib/objectLayers/nanoBananaLayers.mjs';
+import { generateNanoBananaLayers, NANO_BANANA_LAYER_MODEL, LEGACY_FAL_LAYER_MODEL } from '@/lib/objectLayers/nanoBananaLayers.mjs';
 import { frameSavedObjects } from '@/lib/objectLayers/objectFrame.mjs';
 import { upgradeRecoveredDesign } from '@/lib/objectLayers/upgradeRecoveredDesign.mjs';
 import { upgradePackedBackdrop, upgradeBackgroundObjects } from '@/lib/objectLayers/registeredObjects.mjs';
@@ -109,7 +109,7 @@ async function loadSource(request, project, kind) {
   }
   const choice = rasterChoices(project).find(source => source.key === kind);
   const sourceError = kind === 'original'
-    ? 'Could not open the uploaded artwork. Try loading it again.'
+    ? 'Could not open the uploaded artwork.'
     : 'The saved upscaled artwork is unavailable. Open the project and retry the upscale.';
   if (!choice || !isOwnedStorageUrl(choice.url, { projectId: project.id, userId: project.user_id })) {
     throw layerError(sourceError, 409);
@@ -216,15 +216,19 @@ export async function POST(request) {
 
     if (velaPro) {
       if (job.state === 'ready') return Response.json(job);
-      if (job.model !== model) {
+      // Resume previously submitted fal jobs without starting a second paid generation.
+      const resumeFal = job.model === LEGACY_FAL_LAYER_MODEL && job.resumeSeparation;
+      if (job.model !== model && !resumeFal) {
         const source = await store.source(project.id, job.id);
         const size = await sharp(source).metadata();
         job = await store.prepare(project.id, job.label, source, size.width, size.height, expires, model, 'nano-banana-3:' + job.id);
       }
       const id = job.id;
       const staged = await store.hasStagedNativeLayers(project.id, id);
-      const apiKey = process.env.FAL_KEY;
-      if (!staged && !apiKey) throw layerError('Configure the server-side fal API key to generate layers.', 503);
+      const apiKey = resumeFal ? process.env.FAL_KEY : (process.env.SEPARATE_ART_GEMINI_API_KEY || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY);
+      if (!staged && !apiKey) throw layerError(resumeFal
+        ? 'Configure the fal API key to resume this previous request.'
+        : 'Configure the server-side Gemini API key to generate layers.', 503);
       if (!staged && !job.resumeSeparation) {
         const { data, error } = await adminSupabase.from('profiles').select('credits').eq('id', user.id).maybeSingle();
         if (error) throw layerError('Could not check your credit balance. Try again.', 503);
@@ -247,7 +251,7 @@ export async function POST(request) {
           await store.get(project.id, id);
           const charge = await chargeCreditsVerified({
             userId: user.id, projectId: project.id, feature: 'separate_art', action: 'Separate Art',
-            amount: creditCost, idempotencyKey: 'separate-art:' + id, metadata: { model, versionId: id },
+            amount: creditCost, idempotencyKey: 'separate-art:' + id, metadata: { model: job.model, versionId: id },
           }).catch(error => {
             if (['INSUFFICIENT_CREDITS', 'PROFILE_NOT_FOUND'].includes(error.code)) throw separationCreditsError(creditCost);
             throw layerError('Could not confirm payment for these layers. Retry to open the saved result.', 503);

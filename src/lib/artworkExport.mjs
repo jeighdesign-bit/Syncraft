@@ -3,6 +3,13 @@ export function finalArtworkRaster(project) {
   return project?.upscaled_image_url || (project?.generated_image_url !== 'REFUNDED' ? project?.generated_image_url : null) || null;
 }
 
+// The transparent PNG belongs to one specific output, not the input or a later generation.
+export function artworkCutout(project) {
+  const source = finalArtworkRaster(project);
+  const saved = project?.canvas_data?.background_cutout;
+  return source && saved?.source === source && saved.url ? saved.url : null;
+}
+
 export function artworkExportName(name) {
   return String(name || 'Untitled_Design').replace(/[^a-zA-Z0-9_.-]/g, '_').replace(/^\.+/, '').slice(0, 100) || 'Untitled_Design';
 }

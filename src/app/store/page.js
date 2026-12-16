@@ -1,4 +1,5 @@
 import BackLink from "@/components/BackLink";
+import WorkspaceWordmark from "../components/WorkspaceWordmark";
 import { ArrowLeft } from "lucide-react";
 import styles from "./store.module.css";
 import ProductCarousel from "./ProductCarousel";
@@ -293,7 +294,7 @@ export default function StorePage() {
             <ArrowLeft className={styles.backArrow} size={22} strokeWidth={1.8} aria-hidden="true" />
           </BackLink>
           <div className={styles.headerBrand} aria-label="Syncraft Store">
-            <img src="/logo_full.png" alt="Syncraft Store" />
+            <WorkspaceWordmark defaultSrc="/logo_full.png" alt="Syncraft Store" width={190} height={38} />
           </div>
         </header>
 

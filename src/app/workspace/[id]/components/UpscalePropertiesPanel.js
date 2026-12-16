@@ -63,7 +63,7 @@ const UpscalePropertiesPanel = memo(function UpscalePropertiesPanel({
   const busy = status === "processing";
   const noCredits = userCredits !== null && userCredits < CREDIT_COST.upscale;
   const cooldown = useRateCooldown('upscale');
-  const generateLabel = cooldown ? `Retry in ${cooldown}s` : busy ? "Generating…" : legacyResult ? "Restore Result (Free)" : noCredits ? "Buy More Credits" : "Generate Now";
+  const generateLabel = cooldown ? `Retry in ${cooldown}s` : legacyResult ? "Restore Result (Free)" : noCredits ? "Buy More Credits" : "Generate Now";
 
   useEffect(() => {
     if (!busy) {
@@ -139,12 +139,13 @@ const UpscalePropertiesPanel = memo(function UpscalePropertiesPanel({
         <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
           {!hasResult && (
             <GenerateButton
+              busy={busy}
+              icon={<Wand2 size={15} aria-hidden="true" />}
               disabled={cooldown > 0 || readOnly || busy}
               title={generateLabel}
               onClick={!legacyResult && noCredits ? onOpenTopUp : onGenerate}
               detail={!busy && !legacyResult && !noCredits ? <CreditAmount amount={CREDIT_COST.upscale} /> : undefined}
             >
-              {busy ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Wand2 size={15} aria-hidden="true" />}
               <span data-sidebar-label>{generateLabel}</span>
             </GenerateButton>
           )}

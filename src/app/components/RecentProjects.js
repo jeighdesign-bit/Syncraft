@@ -2,6 +2,25 @@
 
 import { memo, useState } from "react";
 import { ImageIcon, MoreVertical, Edit3, Trash2, Check, X, Search, ShieldAlert, Clock } from "lucide-react";
+import { SEPARATE_ART_TOOL } from "@/lib/objectLayers/review.mjs";
+import { VECTORIZER_WORKSPACE } from "@/lib/recraftVectorizer.mjs";
+
+function projectFeature({ canvas_data, trace_type }) {
+  // Standalone tools can share the same underlying trace type.
+  switch (canvas_data?.tool) {
+    case SEPARATE_ART_TOOL: return "Separate Art";
+    case VECTORIZER_WORKSPACE: return "Vectorizer";
+    case "logo_studio": return "Logo Studio";
+  }
+  switch (trace_type) {
+    case "mockup": return "Garment Extraction";
+    case "logo": return "Logo Extraction";
+    case "universal": return "Universal Extraction";
+    case "upscale": return "Image Upscaling";
+    case "bg_remover": return "Background Removal";
+    default: return "";
+  }
+}
 
 const RecentProjects = memo(function RecentProjects({
   user,
@@ -92,13 +111,15 @@ const RecentProjects = memo(function RecentProjects({
           </div>
         ) : (
           <div className="recent-grid">
-            {filteredProjects.map(proj => (
+            {filteredProjects.map(proj => {
+              const feature = projectFeature(proj);
+              return (
               <div
                 key={proj.id}
                 className="recent-card"
                 role="link"
                 tabIndex={0}
-                aria-label={`Open project ${proj.name}`}
+                aria-label={`Open project ${proj.name}${feature ? `, ${feature}` : ""}`}
                 onClick={() => onNavigate(proj)}
                 onKeyDown={(event) => {
                   if (event.target !== event.currentTarget) return;
@@ -131,7 +152,10 @@ const RecentProjects = memo(function RecentProjects({
                     </div>
                   ) : (
                     <>
-                      <div className="recent-name" title={proj.name}>{proj.name}</div>
+                      <div className="recent-caption">
+                        {feature && <div className="recent-feature">{feature}</div>}
+                        <div className="recent-name" title={proj.name}>{proj.name}</div>
+                      </div>
                       <div className="menu-container" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
@@ -153,7 +177,8 @@ const RecentProjects = memo(function RecentProjects({
 
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

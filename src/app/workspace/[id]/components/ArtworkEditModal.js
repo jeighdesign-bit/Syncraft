@@ -16,7 +16,7 @@ import {
 import { MAX_ARTWORK_COMMENTS } from '@/lib/artworkEditComments.mjs';
 import { artworkCommentLayout } from '@/lib/artworkCommentLayout.mjs';
 import { CREDIT_COST } from '@/lib/pricing';
-import GenerationLoading from '@/components/GenerationLoading';
+import GenerationLoading, { GenerationLogo } from '@/components/GenerationLoading';
 import ArtworkCommentPopover from './ArtworkCommentPopover';
 import styles from './ArtworkEditModal.module.css';
 
@@ -193,6 +193,7 @@ export default function ArtworkEditModal({
   const imageReady = previewStatus?.url === currentUrl && previewStatus.state === 'ready';
   const imageError = previewStatus?.url === currentUrl && previewStatus.state === 'error';
   const lookingAtOriginal = !!candidate && viewOriginal;
+  const generating = busy === 'generating' || (!!pending && statusReady);
   const editControlsLocked =
     !!busy || !!pending || lookingAtOriginal || !statusReady || !imageReady || imageError;
   const incompleteComments = comments.some((comment) => !comment.text.trim());
@@ -385,11 +386,11 @@ export default function ArtworkEditModal({
               }}
             />
           )}
-          {busy === 'generating' || (pending && statusReady) || (!imageReady && !imageError) ? (
+          {generating || (!imageReady && !imageError) ? (
             <div className={styles.artworkLoading} style={loadingBounds}>
               <GenerationLoading
                 label={
-                  busy === 'generating' || (pending && statusReady)
+                  generating
                     ? 'Editing your artwork'
                     : 'Loading artwork preview'
                 }
@@ -501,12 +502,13 @@ export default function ArtworkEditModal({
                 ref={commentSend}
                 type="button"
                 className={styles.commentSend}
-                aria-label={`Send comments for ${cost} credits`}
-                title={`Send comments · ${cost} credits`}
+                aria-busy={generating}
+                aria-label={generating ? 'Generating' : `Send comments for ${cost} credits`}
+                title={generating ? 'Generating' : `Send comments · ${cost} credits`}
                 disabled={cooldown > 0 || editControlsLocked || !comments.length || incompleteComments}
                 onClick={generate}
               >
-                {cooldown ? `Retry in ${cooldown}s` : busy === 'generating' ? <Loader2 size={15} className={styles.spin} /> : <>Send <CreditAmount amount={cost} unit="" /></>}
+                {generating ? <><GenerationLogo size={18} />Generating</> : cooldown ? `Retry in ${cooldown}s` : <>Send <CreditAmount amount={cost} unit="" /></>}
               </button>
               <button
                 type="button"
@@ -622,16 +624,17 @@ export default function ArtworkEditModal({
                 }
               />
               <div className={styles.composerActions}>
-                <span className={styles.cost}><CreditAmount amount={cost} /></span>
+                <span className={styles.cost}>{generating ? 'Generating' : <CreditAmount amount={cost} />}</span>
                 <button
                   type="submit"
                   className={styles.send}
-                  aria-label={`Generate edit for ${cost} credits`}
-                  title={`Generate edit · ${cost} credits`}
+                  aria-busy={generating}
+                  aria-label={generating ? 'Generating' : `Generate edit for ${cost} credits`}
+                  title={generating ? 'Generating' : `Generate edit · ${cost} credits`}
                   disabled={editControlsLocked || !hasInstructions || incompleteComments}
                 >
-                  {busy || (pending && statusReady) ? (
-                    <Loader2 size={19} className={styles.spin} />
+                  {generating ? (
+                    <GenerationLogo size={24} />
                   ) : (
                     <ArrowUp size={21} />
                   )}

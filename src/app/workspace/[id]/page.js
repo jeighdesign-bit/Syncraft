@@ -1,10 +1,11 @@
 "use client";
 import { reportCooldown } from '@/lib/useRateCooldown';
 import { getWorkspaceMode } from '@/lib/workspaceMode';
+import { hasPreparedSource, sourceEditPatch } from '@/lib/workspaceSource.mjs';
 import { readApiResponse } from '@/lib/apiResponse.mjs';
 import { normalizeReferenceCategory } from '@/lib/referenceCategories.mjs';
 import { UNIVERSAL_AVAILABLE, UNIVERSAL_UNAVAILABLE_MESSAGE, isUniversalTraceType } from '@/lib/universalAvailability.mjs';
-import { artworkExportName } from '@/lib/artworkExport.mjs';
+import { artworkExportName, finalArtworkRaster } from '@/lib/artworkExport.mjs';
 import { VECTORIZER_WORKSPACE } from '@/lib/recraftVectorizer.mjs';
 
 // ─── React & Routing ──────────────────────────────────────────────────────────
@@ -180,9 +181,9 @@ export default function Workspace() {
             && !projData.generated_image_url.includes("/projects/")
             && !projData.generated_image_url.includes("/storage/v1/object/");
           setUpscaleStatus(isLegacyResult ? "legacy" : "idle");
-        } else if (!projData.generated_image_url && projectPayload.access !== "view"
-          && (UNIVERSAL_AVAILABLE || !isUniversalTraceType(projData.trace_type))) {
-          setShowCropModal(true);
+        } else {
+          setShowCropModal(!hasPreparedSource(projData) && projectPayload.access !== "view"
+            && (UNIVERSAL_AVAILABLE || !isUniversalTraceType(projData.trace_type)));
         }
 
         if (session?.user) {
@@ -462,67 +463,32 @@ export default function Workspace() {
     logToConsole('[Ready] Using your original image. Choose your model and resolution, then tap ↑ to generate.', 'normal');
   }, [canModifyProject, project?.id, project?.original_image_url, project?.trace_type, logToConsole]);
 
-  const handleCropApplied = useCallback((publicUrl, errorMsg) => {
+  const handleSourceEdit = useCallback((operation, publicUrl, errorMsg) => {
     if (!canModifyProject) return;
-    if (errorMsg) {
-      logToConsole(`[Error] Failed to save crop: ${errorMsg}`, "error");
-    } else {
-      setProject(prev => ({
-        ...prev,
-        original_image_url: publicUrl,
-        generated_image_url: null,
-        upscaled_image_url: null,
-        svg_url: null,
-        recovery_analysis: null,
-        recovery_status: null,
-        recovery_validation: null,
-        canvas_data: prev.canvas_data ? { ...prev.canvas_data, universal_recovery: null } : prev.canvas_data,
-      }));
-      logToConsole("[Success] Crop applied and saved! You can now re-trace.", "success");
+    if (operation === "crop") setIsSavingCrop(false);
+    if (errorMsg || !publicUrl) {
+      logToConsole(`[Error] ${errorMsg || "Could not save your changes."}`, "error");
+      return;
     }
-    setIsSavingCrop(false);
-  }, [canModifyProject, logToConsole]);
+    setProject(prev => prev?.id !== project.id || prev.original_image_url !== project.original_image_url ? prev : ({
+      ...prev,
+      ...sourceEditPatch(prev, publicUrl, operation),
+      recovery_analysis: null,
+      recovery_status: null,
+      recovery_validation: null,
+    }));
+    logToConsole(operation === "crop" ? "[Success] Crop saved." : "[Success] Eraser changes saved.", "success");
+  }, [canModifyProject, project, logToConsole]);
 
-  const handleEraseApplied = useCallback((publicUrl, errorMsg) => {
+  const handleRemoveBgApplied = useCallback((source, url) => {
     if (!canModifyProject) return;
-    if (errorMsg) {
-      logToConsole(`[Error] Failed to save erased image: ${errorMsg}`, "error");
-    } else {
-      setProject(prev => ({
-        ...prev,
-        original_image_url: publicUrl,
-        generated_image_url: null,
-        upscaled_image_url: null,
-        svg_url: null,
-        recovery_analysis: null,
-        recovery_status: null,
-        recovery_validation: null,
-      }));
-      logToConsole("[Success] Erased noise saved! You can now re-trace.", "success");
-    }
-  }, [canModifyProject, logToConsole]);
-
-  const handleRemoveBgApplied = useCallback((publicUrl, errorMsg) => {
-    if (!canModifyProject) return;
-    if (errorMsg) {
-      logToConsole(`[Error] Failed to remove background: ${errorMsg}`, "error");
-    } else if (publicUrl) {
-      setProject(prev => ({
-        ...prev,
-        original_image_url: publicUrl,
-        generated_image_url: null,
-        upscaled_image_url: null,
-        svg_url: null,
-        recovery_analysis: null,
-        recovery_status: null,
-        recovery_validation: null,
-      }));
-      // The server charges CREDIT_COST.removeBg — this used to decrement by 1,
-      // so the header count disagreed with the actual balance until a reload.
-      setUserCredits(prev => (prev !== null ? Math.max(0, prev - CREDIT_COST.removeBg) : prev));
-      logToConsole("[Success] Background removed! You can now re-trace.", "success");
-    }
-  }, [canModifyProject, logToConsole]);
+    setProject(prev => prev?.id !== project.id || finalArtworkRaster(prev) !== source ? prev : ({
+      ...prev,
+      canvas_data: { ...prev.canvas_data, background_cutout: { source, url } },
+    }));
+    window.dispatchEvent(new Event("syncraft:credits-updated"));
+    logToConsole("[Success] Transparent PNG saved. Open Remove BG to download it again.", "success");
+  }, [canModifyProject, project?.id, logToConsole]);
 
   // Live validity of the current drag — drives the Proceed button's enabled
   // state. Same helper the canvas and the server use, so all three agree.
@@ -808,7 +774,7 @@ export default function Workspace() {
           onDownloadAll={handleDownloadAll}
           onOpenCompare={() => setShowCompare(true)}
           onOpenCrop={() => { if (canModifyProject) setShowCropModal(true); }}
-          onOpenRemoveBg={() => { if (canModifyProject) setShowRemoveBgModal(true); }}
+          onOpenRemoveBg={() => { if (canModifyProject && finalArtworkRaster(project)) setShowRemoveBgModal(true); }}
           onOpenErase={() => { if (canModifyProject) setShowEraseModal(true); }}
           onOpenAiEdit={() => { if (canModifyProject) setShowAiEdit(true); }}
           onOpenTopUp={() => setShowTopUpModal(true)}
@@ -885,7 +851,7 @@ export default function Workspace() {
         supabase={supabase}
         onClose={() => setShowCropModal(false)}
         onSkipCrop={handleSkipCrop}
-        onCropApplied={handleCropApplied}
+        onCropApplied={(url, error) => handleSourceEdit("crop", url, error)}
         onLoginRequired={handleLogin}
       />
 
@@ -894,7 +860,7 @@ export default function Workspace() {
         project={project}
         supabase={supabase}
         onClose={() => setShowEraseModal(false)}
-        onEraseApplied={handleEraseApplied}
+        onEraseApplied={(url, error) => handleSourceEdit("erase", url, error)}
         onLoginRequired={handleLogin}
       />
 

@@ -83,6 +83,7 @@ export default function BeforeAfterSlider({
   objectFit = 'cover',
   objectPosition = '50% 50%',
   zoom = 1,
+  zoomStyle,
   originalLabel = 'Original Photo',
   resultLabel = 'Vectorized SVG',
   minimal = false,
@@ -93,6 +94,7 @@ export default function BeforeAfterSlider({
   const imageStyle = {
     position: 'absolute', top: 0, left: 0, width: '100%', height: '100%',
     objectFit, objectPosition, transform: `scale(${zoom})`, transformOrigin: objectPosition,
+    ...zoomStyle,
   };
 
   return (

@@ -10,6 +10,15 @@ const nextConfig = {
   turbopack: {
     root: fileURLToPath(new URL('.', import.meta.url)),
   },
+  webpack(config, { dev, isServer }) {
+    if (dev && !isServer) {
+      config.module.rules.push({
+        test: /[\\/]next[\\/]dist[\\/]compiled[\\/]mini-css-extract-plugin[\\/]hmr[\\/]hotModuleReplacement\.js$/,
+        loader: fileURLToPath(new URL('./scripts/next-css-hmr.cjs', import.meta.url)),
+      });
+    }
+    return config;
+  },
   async headers() {
     return [
       {

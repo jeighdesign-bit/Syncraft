@@ -6,6 +6,7 @@ import { ArrowUp, Loader2 } from 'lucide-react';
 import WorkspaceHeader from '@/components/WorkspaceHeader';
 import AdobeAppIcon from '@/components/AdobeAppIcon';
 import CreditAmount from '@/components/CreditAmount';
+import { GenerationLogo } from '@/components/GenerationLoading';
 import { LOGO_ACTIVE } from '@/lib/logoStudio.mjs';
 import { CREDIT_COST } from '@/lib/pricing';
 import { readApiResponse } from '@/lib/apiResponse.mjs';
@@ -48,6 +49,7 @@ export default function VectorizerWorkspace({ initialProject }) {
   const activeJobId = LOGO_ACTIVE.includes(latest?.status) ? latest.id : null;
   const result = latest?.status === 'succeeded' ? latest : null;
   const generating = busy === 'vectorize' || Boolean(activeJobId);
+  const phase = generating ? (latest?.status === 'saving' ? 'saving' : 'running') : result ? 'complete' : undefined;
   const readOnly = project?.access === 'view';
   const projectId = project?.id;
 
@@ -143,17 +145,19 @@ export default function VectorizerWorkspace({ initialProject }) {
             </div>
           </div>
           <div data-sidebar-tools className={styles.section}>
-            <div className={panelStyles.generationBar} data-sidebar-generation-bar>
+            <div className={panelStyles.generationBar} data-sidebar-generation-bar data-generation-progress data-generation-phase={phase}>
               <div className={panelStyles.generationDetails} data-sidebar-panel-only>
-                <span className={panelStyles.resolutionValue}>{MODEL_NAME}</span>
-                <span className={panelStyles.creditCost}><CreditAmount amount={CREDIT_COST.logoVectorize} /></span>
+                <span className={panelStyles.resolutionValue}>{generating ? 'Generating' : MODEL_NAME}</span>
+                {!generating && <span className={panelStyles.creditCost}><CreditAmount amount={CREDIT_COST.logoVectorize} /></span>}
               </div>
               <button type="button" className={panelStyles.generateButton} disabled={!canGenerate} onClick={vectorize}
-                aria-label={`Generate SVG with ${MODEL_NAME} for ${CREDIT_COST.logoVectorize} credits`}
-                title={`${MODEL_NAME} · ${CREDIT_COST.logoVectorize} credits`} aria-busy={generating}>
-                <span className={panelStyles.generateCircle}>
-                  {cooldown ? `${cooldown}s` : generating ? <Loader2 size={18} className="animate-spin" aria-hidden="true" /> : <ArrowUp size={20} strokeWidth={1.8} aria-hidden="true" />}
-                </span>
+                aria-label={generating ? 'Generating' : `Generate SVG with ${MODEL_NAME} for ${CREDIT_COST.logoVectorize} credits`}
+                title={generating ? 'Generating' : `${MODEL_NAME} · ${CREDIT_COST.logoVectorize} credits`} aria-busy={generating}>
+                {generating ? <span className={styles.loadingIcon} aria-hidden="true"><GenerationLogo /></span> : (
+                  <span className={panelStyles.generateCircle}>
+                    {cooldown ? `${cooldown}s` : <ArrowUp size={20} strokeWidth={1.8} aria-hidden="true" />}
+                  </span>
+                )}
               </button>
             </div>
             {message && <p role="alert" data-sidebar-error title={message} className={styles.error}><span data-sidebar-label>{message}</span></p>}

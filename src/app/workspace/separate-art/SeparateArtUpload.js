@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Loader2, Upload } from 'lucide-react';
+import { Upload } from 'lucide-react';
 import WorkspaceHeader from '@/components/WorkspaceHeader';
 import { trackEvent } from '@/lib/analytics.mjs';
 import { readApiResponse } from '@/lib/apiResponse.mjs';
@@ -81,13 +81,13 @@ export default function SeparateArtUpload({ settings }) {
         const file = event.dataTransfer.files[0];
         if (file) upload(file);
       }}>
-      <ObjectLayersCanvas error={error} status={busy ? 'Opening artwork.' : 'Choose a flat artwork to begin.'}
+      <ObjectLayersCanvas error={error} opening={busy && 'Uploading artwork'} onChooseArtwork={() => input.current.click()}
         menuControls={<ObjectLayersMenus busy={busy} ready={false} />}
         generationControl={<ObjectLayersGenerateButton label={settings.velaPro ? 'VELA PRO' : 'VELA'}
           cost={settings.creditCost} disabled />}
         uploadControl={<button type="button" aria-label="Upload image" title="Upload image" disabled={busy}
           aria-busy={busy} onClick={() => input.current.click()}>
-          {busy ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Upload aria-hidden="true" />}
+          <Upload aria-hidden="true" />
         </button>} />
     </div>
     <input hidden type="file" ref={input} aria-label="Upload flat artwork for Separate Art" accept={IMAGE_TYPES.join(',')} onChange={event => {

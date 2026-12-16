@@ -1,6 +1,7 @@
 "use client";
 
 import { memo, useState, useEffect, useRef } from "react";
+import WorkspaceWordmark from "./WorkspaceWordmark";
 import { X, Loader2 } from "lucide-react";
 import { toast } from "@/components/Toast";
 import styles from "./LoginModal.module.css";
@@ -62,7 +63,7 @@ const LoginModal = memo(function LoginModal({ show, onClose, supabase, returnTo 
       <div className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby="login-title" aria-describedby="login-description" onClick={(event) => event.stopPropagation()}>
         <button className={styles.close} onClick={onClose} type="button" aria-label="Close login dialog"><X size={20} aria-hidden="true" /></button>
         <div className={styles.content}>
-          <img src="/logo.svg" alt="Syncraft" className={styles.logo} />
+          <WorkspaceWordmark className={styles.logo} width={160} height={32} />
           <h2 id="login-title" className={styles.title}>Create your account</h2>
           <p id="login-description" className={styles.description}>Start creating with Syncraft in seconds.</p>
           <div className={styles.form}>

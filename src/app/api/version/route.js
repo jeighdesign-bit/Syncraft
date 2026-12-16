@@ -11,7 +11,7 @@ export const dynamic = 'force-dynamic';
 
 export function GET() {
   return Response.json({
-    release: 'workspace-vectorizer-vela-2026-12-09',
+    release: 'workspace-separate-art-2026-12-16',
     commit: process.env.VERCEL_GIT_COMMIT_SHA || process.env.SYNCRAFT_RELEASE_COMMIT || null,
     branch: process.env.VERCEL_GIT_COMMIT_REF || null,
     models: {
@@ -21,6 +21,7 @@ export function GET() {
     },
     universalAvailable: UNIVERSAL_AVAILABLE,
     workspaceActionCredits: {
+      separateArt: CREDIT_COST.separateArt,
       aiEdit: CREDIT_COST.artworkEdit,
       removeBg: CREDIT_COST.removeBg,
       extendDesign: CREDIT_COST.extend,

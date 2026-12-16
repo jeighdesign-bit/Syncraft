@@ -68,6 +68,7 @@ function renderPreview(source, preview, project = null, mode = 'image', variatio
     '@/utils/supabase/client': { createClient: () => ({}) },
     '@/utils/uploadClient': {},
     '@/lib/useRateCooldown': { useRateCooldown: () => 0, reportCooldown() {} },
+    '@/lib/useImageZoom': { useImageZoom: () => ({ handlers: {}, imageStyle: {} }) },
     '@/lib/logoStudio.mjs': logoStudio,
     '@/lib/logoStylePreviews.mjs': logoStylePreviews,
     '@/lib/logoStyleCapabilities.mjs': logoStyleCapabilities,

@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Eye, Hand, Image as ImageIcon, Maximize, Minus, Plus, Redo2, Undo2 } from 'lucide-react';
+import { Eye, Hand, Upload, Maximize, Minus, Plus, Redo2, Undo2 } from 'lucide-react';
 import GenerationLoading from '@/components/GenerationLoading';
 import SidebarToggle from '@/components/SidebarToggle';
 import tabStyles from '@/components/WorkspaceTabs.module.css';
@@ -48,21 +48,24 @@ function compactLoaderPosition(box, viewport) {
   return null;
 }
 
-export default function ObjectLayersCanvas({ projectName, preview, assets, error, onRetryPreview, job, rows = [], selected, linkedRows, onSelect, onMove, busy, historyControls, sourceUrl, status, uploadControl, generationControl, generationLoading, loadingLayer, revealLayerId, menuControls, sidebarOpen, onToggleSidebar }) {
+export default function ObjectLayersCanvas({ projectName, preview, assets, error, onRetry, job, rows = [], selected, linkedRows, onSelect, onMove, busy, historyControls, sourceUrl, opening, onChooseArtwork, uploadControl, generationControl, generationLoading, loadingLayer, revealLayerId, menuControls, sidebarOpen, onToggleSidebar }) {
   const host = useRef(null), plane = useRef(null), gesture = useRef(null);
   const initialRows = useRef(rows);
   const revealed = useRef(null);
   const [viewport, setViewport] = useState({ width: 0, height: 0 });
   const [fittedBounds, setFittedBounds] = useState(null);
   const [showOriginal, setShowOriginal] = useState(false);
-  const navigation = useCompositionView(host, gesture);
+  const [sourceState, setSourceState] = useState(null);
+  const showingLayers = preview && assets && !showOriginal;
+  const showingSource = !showingLayers && sourceUrl;
+  const sourceStatus = showingSource && sourceState?.url === sourceUrl ? sourceState.status : null;
+  const sourceFailed = sourceStatus === 'failed';
+  const navigation = useCompositionView(host, gesture, plane);
   const { panBy } = navigation;
   const layerDrag = useLayerDrag(host, gesture, navigation.panBy, onMove);
   const canvasRows = layerDrag.drag ? moveLayerRows(rows, layerDrag.drag, linkedRows) : rows;
   const { zoom, x, y } = navigation.view;
   const previewing = navigation.tool === 'preview';
-  const waitingForLayers = Boolean(preview && !assets && !error);
-  const loadingMessage = waitingForLayers ? 'Loading layers…' : null;
   const { width = 1, height = 1, outputScale = 1 } = preview || job || {};
   const sx = width / (job?.width || width), sy = height / (job?.height || height);
   const initialBounds = useMemo(() => assets ? compositionBounds(initialRows.current, assets.pieces, width, height, sx, sy)
@@ -92,6 +95,10 @@ export default function ObjectLayersCanvas({ projectName, preview, assets, error
   const compactLoading = !generationLoading && loadingBox && Math.min(loadingBox.width, loadingBox.height) < COMPACT_LOADER_SIZE;
   const compactPosition = compactLoading ? compactLoaderPosition(loadingBox, viewport) : null;
   const loadingLabel = generationLoading ? 'Processing artwork layers' : loadingLayer?.label;
+  const canvasLoading = !error && !sourceFailed && (opening ||
+    (preview && !showOriginal && !assets && 'Opening layers') ||
+    (showingSource && !sourceStatus && 'Loading artwork') ||
+    (generationLoading && !showingSource && loadingLabel));
 
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => setViewport(entry.contentRect));
@@ -129,9 +136,10 @@ export default function ObjectLayersCanvas({ projectName, preview, assets, error
   function start(e) {
     if (gesture.current || ![0, 1].includes(e.button) || e.target.closest('button')) return;
     host.current.focus({ preventScroll: true });
-    if (navigation.startPan(e)) return;
-    if (!assets || busy || showOriginal) return;
-    const pt = point(e);
+    const pt = assets && !busy && !showOriginal && plane.current ? point(e) : null;
+    const current = navigation.interruptZoom();
+    if (navigation.startPan(e, current)) return;
+    if (!pt) return;
     const targets = rows.slice().reverse();
     // A selection in the panel can be dragged even underneath another object.
     const preferred = row => linkedRows.includes(row) || (selected !== 0 && row.ids.includes(selected));
@@ -149,7 +157,7 @@ export default function ObjectLayersCanvas({ projectName, preview, assets, error
       });
       if (!hit) continue;
       if (!linkedRows.includes(row)) onSelect(row.ids[0]);
-      layerDrag.begin(e, row, scale * sx, scale * sy);
+      layerDrag.begin(e, row, fit * current.zoom * sx, fit * current.zoom * sy);
       return;
     }
     onSelect(null);
@@ -192,18 +200,22 @@ export default function ObjectLayersCanvas({ projectName, preview, assets, error
       </div>
     </div>
     <div className={styles.viewport} ref={host} tabIndex={0} role="region" aria-label="Composition viewport"
-      aria-busy={generationLoading || waitingForLayers || undefined}
+      aria-busy={Boolean(canvasLoading || loadingBox)}
       data-hand={navigation.handCursor} data-panning={navigation.panning}
       onPointerDown={start} onPointerMove={move} onPointerUp={finish} onPointerCancel={clear} onLostPointerCapture={clear}>
-      {error && <p role="alert">{error}{onRetryPreview && <> <button type="button" className={styles.secondary}
-        onClick={onRetryPreview}>Retry preview</button></>}</p>}
-      {loadingMessage && sourceUrl && <p role="status">{loadingMessage}</p>}
-      {preview && assets && !showOriginal ? <CompositionArtwork plane={plane} width={width} height={height} transform={transform}
+      {error && <p role="alert">{error}
+        {onRetry && <button type="button" className={styles.retry} onClick={onRetry}>Try again</button>}
+      </p>}
+      {!error && sourceFailed && <p role="alert">Could not display the artwork. Reload the workspace to retry.</p>}
+      <div ref={navigation.surface} className={styles.zoomSurface}>
+      {showingLayers ? <CompositionArtwork plane={plane} width={width} height={height} transform={transform}
         assets={assets} rows={canvasRows} sx={sx} sy={sy} /> :
-        sourceUrl ? <img className={styles.artworkPlane} src={sourceUrl} alt="Source artwork" draggable={false} style={{ width, height, transform }} /> :
-        <span className={styles.placeholder}><ImageIcon size={28} />{loadingMessage || status || (error ? 'Artwork preview unavailable.' : 'Loading artwork…')}</span>}
+        sourceUrl ? <img ref={plane} key={sourceUrl} className={styles.artworkPlane} src={sourceUrl} alt="Source artwork" draggable={false}
+          onLoad={() => setSourceState({ url: sourceUrl, status: 'ready' })}
+          onError={() => setSourceState({ url: sourceUrl, status: 'failed' })}
+          style={{ width, height, transform, visibility: sourceStatus === 'ready' ? 'visible' : 'hidden' }} /> : null}
       {selectionBox && <div className={styles.selectionBox} style={selectionBox} aria-hidden="true" />}
-      {loadingBox && (compactLoading ? <>
+      {!canvasLoading && loadingBox && (compactLoading ? <>
         <div className={styles.compactLoadingTarget} style={loadingBox} aria-hidden="true" />
         {compactPosition && <div className={loadingBoxClass} style={{
           ...compactPosition, width: COMPACT_LOADER_SIZE, height: COMPACT_LOADER_SIZE,
@@ -213,6 +225,12 @@ export default function ObjectLayersCanvas({ projectName, preview, assets, error
       </> : <div className={loadingBoxClass} style={loadingBox}>
         <GenerationLoading label={loadingLabel} />
       </div>)}
+      </div>
+      {!showingLayers && !sourceUrl && !canvasLoading && !loadingBox && onChooseArtwork && <div className={styles.placeholder}>
+        <button type="button" onClick={onChooseArtwork}><Upload size={16} />Choose artwork</button>
+        {uploadControl && <span>or drop an image here</span>}
+      </div>}
+      {canvasLoading && <GenerationLoading label={canvasLoading} />}
     </div>
     <div className={`${editStyles.toolbar} ${editStyles.floatingToolbar} ${styles.toolDock}`} role="group" aria-label="Canvas tools" onClick={e => {
       if (e.detail && e.target.closest('button') && !e.target.closest('.' + styles.menuControls)) host.current.focus({ preventScroll: true });
@@ -229,7 +247,7 @@ export default function ObjectLayersCanvas({ projectName, preview, assets, error
         {preview && <>
           <button type="button" className="canvas-zoom__fit" title="Show original artwork" aria-pressed={showOriginal}
             disabled={!sourceUrl} onClick={() => setShowOriginal(true)}>Original</button>
-          <button type="button" className="canvas-zoom__fit" title="Show separated layers" aria-pressed={!showOriginal} disabled={!assets}
+          <button type="button" className="canvas-zoom__fit" title="Show separated layers" aria-pressed={!showOriginal}
             onClick={() => setShowOriginal(false)}>Layers</button>
         </>}
         <span className="canvas-zoom__divider" aria-hidden="true" />

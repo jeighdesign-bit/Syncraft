@@ -32,6 +32,8 @@ export default function ObjectLayersWorkspace({ projectId, initialSettings }) {
   const file = useRef(null), editor = useRef(null), activeRequest = useRef(false);
   const [generationFailure, setGenerationFailure] = useState(null);
   const [statusErrorJob, setStatusErrorJob] = useState(null);
+  const [openAttempt, setOpenAttempt] = useState(0);
+  const [statusAttempt, setStatusAttempt] = useState(0);
   const call = useCallback(async (query, init = {}, endpoint = '/api/object-layers') => {
     const { data: { session } } = await client.auth.getSession();
     if (!session) throw new Error('Sign in to open your artwork.');
@@ -98,7 +100,7 @@ export default function ObjectLayersWorkspace({ projectId, initialSettings }) {
     }
     open().catch(e => { if (active) setError(e.message); }).finally(() => { if (active) setBusy(''); });
     return () => { active = false; controller.abort(); };
-  }, [call, showJob, projectId]);
+  }, [call, showJob, projectId, openAttempt]);
 
   const id = job?.id, state = job?.state;
   const currentSource = sourceImage && sourceImage.id === id ? sourceImage : null;
@@ -143,7 +145,6 @@ export default function ObjectLayersWorkspace({ projectId, initialSettings }) {
             fail(error);
           }
         }
-        // The editor can draw the saved pixels directly. Export still requests output resolution.
         const result = await (await call({ job: id, view: 'preview', resolution: 'native' })).json();
         if (active) setPreview({ ...result, jobId: id, loadPart: async (part, signal) => {
           const response = await call({ job: id, view: 'layer', part }, { signal });
@@ -179,7 +180,17 @@ export default function ObjectLayersWorkspace({ projectId, initialSettings }) {
     load().catch(fail);
     if (state === 'running') poll();
     return () => { active = false; clearTimeout(timer); };
-  }, [call, id, state, needsUpgrade, showJob]);
+  }, [call, id, state, needsUpgrade, showJob, statusAttempt]);
+
+  function retryLoading() {
+    setError('');
+    if (id) {
+      setStatusAttempt(attempt => attempt + 1);
+    } else {
+      setBusy('Opening artwork…');
+      setOpenAttempt(attempt => attempt + 1);
+    }
+  }
 
   async function action(message, fn) {
     if (activeRequest.current) return;
@@ -290,7 +301,7 @@ export default function ObjectLayersWorkspace({ projectId, initialSettings }) {
     });
   }
   const generationControl = <ObjectLayersGenerateButton
-    label={generateLabel} cost={generationCost} disabled={!!busy || !canGenerate} phase={generationPhase}
+    label={generateLabel} cost={generationCost} disabled={!!busy || !canGenerate} phase={generationPhase} ready={ready}
     onClick={() => separate(!canRepair && Boolean(needsFreshSheet), canRepair)} />;
   const mode = getWorkspaceMode(project);
   return <main className={styles.workspace}>
@@ -307,12 +318,9 @@ export default function ObjectLayersWorkspace({ projectId, initialSettings }) {
       if (attachment) prepare('attached', attachment);
     }} />
     {billingNotice && <div role="status" className={styles.billingNotice}>{billingNotice}</div>}
-    {error && <div role="alert" className={styles.error}>{error}
-      <button className={styles.secondary} onClick={() => action('Opening artwork.', async () => {
-        await editor.current?.leave(); window.location.reload();
-      })}>Reload workspace</button></div>}
     <div className={styles.layout}>
       {ready ? <ObjectLayersReview key={id} projectName={project?.name} job={job} preview={preview} busy={busy}
+        workspaceError={error}
         sourceUrl={currentSource?.url}
         editor={editor} call={call} onSaved={syncJob} onTool={openTool}
         artworkActions={artworkActions} onArtworkAction={chooseArtworkAction}
@@ -321,9 +329,11 @@ export default function ObjectLayersWorkspace({ projectId, initialSettings }) {
           menuControls={<ObjectLayersMenus busy={busy} ready={false} onExport={onExport}
             artworkActions={artworkActions} onArtworkAction={chooseArtworkAction} />}
           sourceUrl={currentSource?.url}
-          error={currentSource?.error || (!billingNotice ? generationError : '')}
+          error={error || currentSource?.error || (!billingNotice ? generationError : '')}
+          onRetry={error && (!id || statusErrorJob === id) ? retryLoading : undefined}
           generationControl={generationControl} generationLoading={generationLoading}
-          status={busy || (state === 'ready' ? 'Opening composition…' : id ? 'Loading artwork…' : 'Choose a flat artwork to begin.')} />
+          opening={!error && !generationLoading && (busy || (id && !currentSource && 'Loading artwork'))}
+          onChooseArtwork={project && !id && !project.sources.length ? () => file.current.click() : undefined} />
       )}
     </div>
   </main>;

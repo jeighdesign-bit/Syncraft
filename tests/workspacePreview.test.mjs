@@ -3,7 +3,53 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { canvasImageUrl, canvasZoomLayout, comparePreviewLayout, preferredCanvasTab, previewProxyUrl, svgPreviewUrl } from '../src/lib/workspacePreview.mjs';
+import { bindPreviewWheel, canvasImageUrl, canvasZoomLayout, comparePreviewLayout, preferredCanvasTab, previewProxyUrl, svgPreviewUrl, zoomAt, zoomMotion } from '../src/lib/workspacePreview.mjs';
+
+test('shared workspace motion keeps the cursor anchored on an already panned image', () => {
+  const start = { zoom: 2, x: 50, y: -20 };
+  const target = zoomAt(start, 3, -100, 80);
+  assert.deepEqual(target, { zoom: 3, x: 125, y: -70 });
+  assert.deepEqual(zoomAt(target, 2, -100, 80), start);
+  assert.equal(zoomMotion(-0.25).duration, 222);
+  assert.equal(zoomMotion(4).duration, 360);
+  assert.equal(zoomMotion(0.25).easing, zoomMotion(-4).easing);
+});
+
+test('wheel gestures batch ticks, anchor to the hovered comparison pane and stop on unmount', () => {
+  const frames = new Map();
+  let wheel, reads = 0, prevented = 0;
+  const host = {
+    addEventListener(name, fn, options) {
+      assert.equal(name, 'wheel');
+      assert.equal(options.passive, false);
+      wheel = fn;
+    },
+    removeEventListener(name, fn) { assert.equal(fn, wheel); wheel = null; },
+  };
+  const pane = { getBoundingClientRect() { reads++; return { left: 500, top: 50, width: 400, height: 200 }; } };
+  const bind = vm.runInNewContext('(' + bindPreviewWheel.toString() + ')', {
+    requestAnimationFrame(fn) { frames.set(1, fn); return 1; },
+    cancelAnimationFrame(key) { frames.delete(key); },
+  });
+  const updates = [];
+  const cleanup = bind(host, 0.25, (...args) => updates.push(args.slice(0, 3)));
+  const tick = (deltaY, clientX = 680, kind = 'figure') => wheel({
+    target: { closest: name => name === kind ? pane : null }, preventDefault() { prevented++; },
+    deltaY, clientX, clientY: 100,
+  });
+  tick(-1, 680, 'button');
+  tick(0);
+  tick(-100); tick(-100); tick(-100); tick(100, 740);
+  assert.equal(prevented, 4);
+  assert.equal(reads, 0);
+  frames.get(1)();
+  assert.equal(reads, 1);
+  assert.deepEqual(updates, [[0.5, 40, -50]]);
+  tick(-100);
+  cleanup();
+  assert.equal(wheel, null);
+  assert.equal(frames.size, 0);
+});
 
 test('display derivatives preserve the complete source URL and do not modify the editor URL', () => {
   const source = '/api/proxy?url=https%3A%2F%2Fstorage.test%2Flarge.png%3Ftoken%3Da%26b%3Dc';
@@ -74,6 +120,7 @@ async function rasterHarness() {
   const context = vm.createContext({
     React: { createElement: (type, props, ...children) => ({ type, props: { ...props, children } }) },
     memo: component => component,
+    useRef: initial => { const index = cursor++; return states[index] ||= { current: initial }; },
     useState: initial => {
       const index = cursor++;
       if (!(index in states)) states[index] = initial;
@@ -90,6 +137,17 @@ async function rasterHarness() {
     return { tree, image: tree.props.children[0], feedback: tree.props.children[1] };
   } };
 }
+
+test('an original already loaded at hydration becomes visible and is checked only once', async () => {
+  const h = await rasterHarness();
+  const cached = { complete: true, naturalWidth: 750, naturalHeight: 750 };
+  const checks = [];
+  const view = h.render({ onLoad: image => checks.push(image) });
+  view.image.props.ref(cached);
+  view.image.props.onLoad({ currentTarget: cached });
+  assert.equal(h.render().image.props.style.visibility, 'visible');
+  assert.deepEqual(checks, [cached]);
+});
 
 test('a partial raster remains hidden until its complete load event', async () => {
   const h = await rasterHarness();

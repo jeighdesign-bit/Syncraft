@@ -8,6 +8,7 @@ import { DEFAULT_MAX_IMAGE_BYTES, fetchWithSSRFProtection, getAllowedProviderHos
 import { fal } from "@fal-ai/client";
 import { authenticateRequest, getProjectAccess, PROJECT_ACCESS, scopedProjectOperation, updateProjectSource } from "@/lib/projectAccess";
 import { universalUnavailableResponse } from "@/lib/universalAvailability.mjs";
+import { artworkCutout, finalArtworkRaster } from "@/lib/artworkExport.mjs";
 
 export const runtime = 'nodejs';
 export const maxDuration = 120; // Enough time for BG removal + R2 upload
@@ -18,6 +19,7 @@ export async function POST(request) {
   let projectId = null;
   let chargeTransactionId = null;
   let isOwnerTest = false;
+  let workspaceOutput = false;
   try {
     // ─── Auth: verify caller identity server-side ─────────────────────────────
     const { user } = await authenticateRequest(request);
@@ -27,7 +29,6 @@ export async function POST(request) {
 
     const body = await request.json();
     projectId = body.projectId;
-    const { keepOriginal } = body;
 
     if (!projectId) {
       return NextResponse.json({ error: "Missing projectId" }, { status: 400 });
@@ -44,20 +45,32 @@ export async function POST(request) {
     const unavailable = universalUnavailableResponse(project.trace_type);
     if (unavailable) return unavailable;
 
-    if (!project.original_image_url) {
-      return NextResponse.json({ error: "No image found to process" }, { status: 400 });
+    // The standalone tool and Adobe source editor operate on uploads. The
+    // extraction workspace must use exactly the raster in Artwork Preview.
+    const operation = scopedProjectOperation(request);
+    const standalone = project.trace_type === "bg_remover";
+    workspaceOutput = !standalone && !operation;
+    const source = workspaceOutput ? finalArtworkRaster(project) : project.original_image_url;
+    if (!source || source === "REFUNDED") {
+      return NextResponse.json({ error: workspaceOutput ? "Generate artwork first." : "No image found to process" }, { status: 400 });
     }
-
-    const sourceIsOwned = isOwnedStorageUrl(project.original_image_url, { userId: user.id, projectId })
-      || isOwnedStorageUrl(project.original_image_url, { userId: project.user_id, projectId });
-    if (!sourceIsOwned || !(await validateUrlForSSRF(project.original_image_url, { allowedHosts: getAllowedStorageHosts() }))) {
+    if (workspaceOutput && body.expectedOutput !== undefined && body.expectedOutput !== source) {
+      return NextResponse.json({ error: "The artwork changed. Refresh to preview the latest result." }, { status: 409 });
+    }
+    const sourceIsOwned = isOwnedStorageUrl(source, { userId: user.id, projectId })
+      || isOwnedStorageUrl(source, { userId: project.user_id, projectId });
+    if (!sourceIsOwned || !(await validateUrlForSSRF(source, { allowedHosts: getAllowedStorageHosts() }))) {
       return NextResponse.json({ error: "Invalid or unauthorized image URL" }, { status: 400 });
     }
 
     // ─── Fix #1: Re-processing guard ─────────────────────────────────────────
     // If BG has already been removed, block the request. Do NOT charge again.
-    if (keepOriginal && project.generated_image_url) {
+    if (standalone && project.generated_image_url) {
       return NextResponse.json({ error: "ALREADY_PROCESSED" }, { status: 409 });
+    }
+    const existing = workspaceOutput && artworkCutout(project);
+    if (existing) {
+      return NextResponse.json({ success: true, transparent_image_url: existing, cached: true });
     }
     // ─────────────────────────────────────────────────────────────────────────
 
@@ -65,7 +78,7 @@ export async function POST(request) {
     if (!admission.success) return admission.response;
     try {
       const charge = await chargeCreditsVerified({
-        idempotencyKey: scopedProjectOperation(request) || admission.billingKey,
+        idempotencyKey: operation || admission.billingKey,
         userId: user.id,
         projectId,
         feature: "background_removal",
@@ -84,10 +97,9 @@ export async function POST(request) {
       return NextResponse.json({ error: "Billing error. Please try again." }, { status: 500 });
     }
 
-    await adminSupabase
-      .from('projects')
-      .update({ credit_deducted: true })
-      .eq('id', projectId);
+    if (!workspaceOutput) {
+      await adminSupabase.from('projects').update({ credit_deducted: true }).eq('id', projectId);
+    }
 
     // ============================================================
     // PROCESS WITH FAL.AI (BiRefNet)
@@ -96,7 +108,7 @@ export async function POST(request) {
     
     const result = await fal.subscribe("fal-ai/birefnet", {
       input: {
-        image_url: project.original_image_url
+        image_url: source
       },
       logs: true,
       onQueueUpdate: (update) => {
@@ -145,33 +157,28 @@ export async function POST(request) {
     // ============================================================
     // UPDATE PROJECT IN SUPABASE
     // ============================================================
-    const updatePayload = keepOriginal 
-      ? { 
-          generated_image_url: r2Url, 
-          upscaled_image_url: null, 
-          svg_url: null,
-          zip_url: null,
-          zip_signature: null,
-          zip_generated_at: null
-        }
-      : { 
-          original_image_url: r2Url, 
-          generated_image_url: null, 
-          upscaled_image_url: null, 
-          svg_url: null,
-          zip_url: null,
-          zip_signature: null,
-          zip_generated_at: null
-        };
-
-    const save = adminSupabase
-      .from('projects')
-      .update(updatePayload)
-      .eq('id', projectId);
-
-    const { error: updateError } = await updateProjectSource(request, save, project);
-    if (updateError) {
-      throw new Error("Failed to update project with new image URL");
+    if (workspaceOutput) {
+      // Do not overwrite newer artwork, export files or edits made during processing.
+      const canvas_data = { ...project.canvas_data, background_cutout: { source, url: r2Url } };
+      let save = adminSupabase.from("projects").update({ canvas_data }).eq("id", projectId);
+      for (const key of ["generated_image_url", "upscaled_image_url", "canvas_data"]) {
+        const value = project[key];
+        save = value == null ? save.is(key, null) : save.eq(key, key === "canvas_data" ? JSON.stringify(value) : value);
+      }
+      const { data: saved, error } = await save.select("id").maybeSingle();
+      if (error || !saved) throw new Error("Could not save the transparent PNG. Refresh the project and try again.");
+    } else {
+      const save = adminSupabase.from('projects').update({
+        ...(standalone ? {} : { original_image_url: r2Url }),
+        generated_image_url: standalone ? r2Url : null,
+        upscaled_image_url: null,
+        svg_url: null,
+        zip_url: null,
+        zip_signature: null,
+        zip_generated_at: null,
+      }).eq('id', projectId);
+      const { error } = await updateProjectSource(request, save, project);
+      if (error) throw new Error("Failed to update project with new image URL");
     }
 
     await markCreditTransaction({ transactionId: chargeTransactionId, status: "succeeded" });
@@ -179,7 +186,7 @@ export async function POST(request) {
     return NextResponse.json({ 
       success: true, 
       transparent_image_url: r2Url, 
-      original_image_url: keepOriginal ? project.original_image_url : r2Url 
+      original_image_url: workspaceOutput || standalone ? project.original_image_url : r2Url
     });
 
   } catch (error) {
@@ -196,7 +203,7 @@ export async function POST(request) {
           metadata: { route: "api/remove-bg" },
         });
         refunded = refund.refunded;
-        if (refunded && projectId) {
+        if (refunded && projectId && !workspaceOutput) {
           await adminSupabase.from('projects').update({ refunded: true }).eq('id', projectId);
         }
       } catch (refundErr) {

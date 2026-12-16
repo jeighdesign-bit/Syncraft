@@ -6,14 +6,25 @@ import { ChevronDown, FileText, FolderOpen, Image, ImagePlus, Layers2, LayoutDas
 import ResponsivePanel from "@/components/ResponsivePanel";
 import AccountCreditMenu from "@/components/AccountCreditMenu";
 import FloatingPromoVideo from "./FloatingPromoVideo";
+import WorkspaceWordmark from "./WorkspaceWordmark";
 import { UNIVERSAL_AVAILABLE, isUniversalTraceType } from "@/lib/universalAvailability.mjs";
 import { pilotEnabled, SEPARATE_ART_TOOL } from "@/lib/objectLayers/review.mjs";
 import { VECTORIZER_WORKSPACE } from "@/lib/recraftVectorizer.mjs";
 import styles from "./WorkspaceSidebar.module.css";
 
+function LogoExtractionIcon({ size, strokeWidth, ...props }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" {...props}>
+      <path d="M7 2H4a2 2 0 0 0-2 2v3m15-5h3a2 2 0 0 1 2 2v3M2 17v3a2 2 0 0 0 2 2h3m10 0h3a2 2 0 0 0 2-2v-3" />
+      <path d="M12 5 18 7.5V12c0 3.3-3 5.6-6 7-3-1.4-6-3.7-6-7V7.5Z" />
+    </svg>
+  );
+}
+
 const features = [
   { label: "Garment Extraction", icon: Shirt, action: "garment" },
-  { label: "Logo Extraction", icon: PenTool, action: "logo-trace" },
+  { label: "Logo Extraction", icon: LogoExtractionIcon, action: "logo-trace" },
   { label: "Universal Extraction", icon: ScanLine, action: "universal" },
   { label: "Logo Studio", icon: PenTool, action: "logo", isNew: true },
   { label: "Image Upscaling", icon: Image, action: "upscale" },
@@ -25,9 +36,9 @@ const features = [
 export default function WorkspaceSidebar({ onOpenFeature, onOpenCommunity, user, credits, onOpenTopUp, onSignOut, disabled = false, withoutHeader = false }) {
   return (
     <ResponsivePanel label="Tools" icon={Menu}>{({ close }) => <aside className={`${styles.sidebar}${withoutHeader ? ` ${styles.withoutHeader}` : ""}`} aria-label="Workspace sidebar">
-      {withoutHeader && <Link href="/workspace" className={styles.brand} aria-label="Syncraft V3.0 workspace dashboard">
-        <img src="/logo.svg" alt="Syncraft" width={112} height={20} />
-        <span className={styles.brandVersion}>V3.0</span>
+      {withoutHeader && <Link href="/workspace" className={styles.brand} aria-label="Syncraft PRO workspace dashboard">
+        <WorkspaceWordmark />
+        <span className={styles.brandVersion}>PRO</span>
       </Link>}
       <nav className={styles.navigation} aria-label="Workspace features">
         <Link href="/workspace" className={styles.dashboardLink} aria-current="page">

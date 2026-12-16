@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ChevronsLeftRight, Pause, Play } from "lucide-react";
+import { ChevronsLeftRight } from "lucide-react";
 import { GARMENT_EXAMPLES } from "@/lib/garmentExamples.mjs";
 import styles from "./HeroShowcase.module.css";
 
@@ -86,9 +86,8 @@ export default function HeroShowcase() {
   const range = useRef(null);
   const elapsed = useRef(0);
   const [selection, setSelection] = useState({ index: 0 });
-  const scrubbed = useRef(false);
-  const [paused, setPaused] = useState(false);
-  const [focused, setFocused] = useState(false);
+  const revealStart = useRef(100);
+  const [dragging, setDragging] = useState(false);
   const [visible, setVisible] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(true);
   // Fast Refresh can preserve a slide index after examples are removed.
@@ -122,15 +121,14 @@ export default function HeroShowcase() {
   }, []);
 
   useLayoutEffect(() => {
-    const still = reducedMotion || selection.still;
     elapsed.current = 0;
-    scrubbed.current = Boolean(still);
-    root.current.style.setProperty("--photo-delay", still ? `-${PHOTO_INTRO_MS}ms` : "0ms");
-    paint(root.current, range.current, still ? 50 : 100, 0, sourceLabel, example.resultLabel);
+    revealStart.current = 100;
+    root.current.style.setProperty("--photo-delay", reducedMotion ? `-${PHOTO_INTRO_MS}ms` : "0ms");
+    paint(root.current, range.current, reducedMotion ? 50 : 100, 0, sourceLabel, example.resultLabel);
   }, [selection, reducedMotion, sourceLabel, example.resultLabel]);
 
   useEffect(() => {
-    if (paused || focused || !visible || reducedMotion) return undefined;
+    if (dragging || !visible || reducedMotion) return undefined;
     let frame;
     let previous;
     const tick = now => {
@@ -143,7 +141,7 @@ export default function HeroShowcase() {
       const eased = photoComparison
         ? (t < .5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2)
         : t * t * (3 - 2 * t);
-      paint(root.current, range.current, 100 * (1 - eased), 100 * ms / cycleMs, sourceLabel, example.resultLabel);
+      paint(root.current, range.current, revealStart.current * (1 - eased), 100 * ms / cycleMs, sourceLabel, example.resultLabel);
       if (ms >= cycleMs) {
         const next = (active + 1) % examples.length;
         setSelection({ index: next, fromPrevious: photoComparison && examples[next].group === example.group });
@@ -153,28 +151,13 @@ export default function HeroShowcase() {
     };
     frame = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(frame);
-  }, [selection, active, paused, focused, visible, reducedMotion, photoComparison, photoIntro, holdMs, revealMs, cycleMs, sourceLabel, example]);
-
-  function select(index) {
-    setSelection({ index, still: paused || reducedMotion });
-  }
+  }, [selection, active, dragging, visible, reducedMotion, photoComparison, photoIntro, holdMs, revealMs, cycleMs, sourceLabel, example]);
 
   return (
     <section ref={root} className={`${styles.shell} ${photoComparison ? styles.photoExample : ""}`} aria-label="Syncraft transformation examples" aria-roledescription="carousel">
       <div className={styles.bar}>
         <span className={styles.windowDots} aria-hidden="true"><i /><i /><i /></span>
         <span className={styles.heading}>{example.heading}</span>
-        <button className={styles.playback} type="button"
-          aria-label={paused || reducedMotion ? "Play examples" : "Pause examples"}
-          onClick={() => {
-            if (paused || reducedMotion) {
-              if (scrubbed.current || reducedMotion) setSelection({ index: active });
-              setReducedMotion(false);
-              setPaused(false);
-            } else setPaused(true);
-          }}>
-          {paused || reducedMotion ? <Play size={14} /> : <Pause size={14} />}
-        </button>
       </div>
 
       <div key={example.id} className={`${styles.stage} ${example.crop ? styles.cropped : ""}`}
@@ -209,12 +192,18 @@ export default function HeroShowcase() {
         <div className={styles.divider} aria-hidden="true"><span><ChevronsLeftRight size={18} /></span></div>
         <input ref={range} className={styles.range} type="range" min="0" max="100" defaultValue="100"
           aria-label={previousLogo ? `Compare ${sourceLabel} and ${example.resultLabel} singer logos` : `Compare ${example.title} original and result`}
-          onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
+          onPointerDown={event => {
+            event.currentTarget.setPointerCapture(event.pointerId);
+            setDragging(true);
+          }}
+          onLostPointerCapture={() => setDragging(false)}
+          onBlur={() => setDragging(false)}
           onChange={event => {
-            setPaused(true);
-            scrubbed.current = true;
+            // Continue the automatic wipe from the user's chosen split.
+            revealStart.current = Number(event.target.value);
+            elapsed.current = holdMs;
             root.current.style.setProperty("--photo-delay", `-${PHOTO_INTRO_MS}ms`);
-            paint(root.current, range.current, Number(event.target.value), 0, sourceLabel, example.resultLabel);
+            paint(root.current, range.current, revealStart.current, 100 * holdMs / cycleMs, sourceLabel, example.resultLabel);
           }} />
       </div>
 
@@ -223,7 +212,7 @@ export default function HeroShowcase() {
           <div key={item.id} className={`${styles.navItem} ${index > 0 && item.group !== examples[index - 1].group ? styles.groupStart : ""}`}>
             <button type="button" className={`${styles.step} ${index === active ? styles.active : ""}`}
               aria-label={`${item.heading}: ${item.title}`} aria-pressed={index === active}
-              onClick={() => select(index)}>
+              onClick={() => setSelection({ index })}>
               {index === active ? <><span className={styles.progress} /><span className={styles.stepLabel}>{item.label}</span></> : <span className={styles.dot} />}
             </button>
           </div>

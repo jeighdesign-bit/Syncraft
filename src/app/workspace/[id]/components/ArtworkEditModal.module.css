@@ -478,6 +478,13 @@
   opacity: 0.45;
   cursor: not-allowed;
 }
+.dialog .send[aria-busy="true"],
+.dialog .commentSend[aria-busy="true"] {
+  background: transparent;
+  border-color: transparent;
+  opacity: 1;
+  cursor: progress;
+}
 .dialog button:focus-visible,
 .history summary:focus-visible {
   outline: 2px solid #b8a7ff;

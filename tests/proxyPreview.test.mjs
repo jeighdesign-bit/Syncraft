@@ -106,6 +106,15 @@ test('SVG display previews return a cacheable lossless bitmap with the original 
   assert.deepEqual(await sharp(bitmap).ensureAlpha().raw().toBuffer(), await sharp(original).ensureAlpha().raw().toBuffer());
 });
 
+test('native previews keep vector detail beyond the intrinsic display size', async () => {
+  const original = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="750" height="750" viewBox="0 0 4358 4358"><path d="M0 0L1 1L4358 0Z"/></svg>');
+  const h = await harness({ buffer: original, mime: 'image/svg+xml' });
+  const response = await h.run({ preview: '1', svgPreview: 'native' }, 'https://public.r2.dev/projects/id/vector.svg');
+  assert.equal(response.headers.get('content-type'), 'image/svg+xml');
+  assert.match(response.headers.get('content-security-policy'), /sandbox; default-src 'none'/);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), original);
+});
+
 test('explicit SVG downloads ignore bitmap preview flags and retain the full vector document', async () => {
   const original = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><path d="M0 0h10v10z"/></svg>');
   const h = await harness({ buffer: original, mime: 'image/svg+xml' });
@@ -115,11 +124,13 @@ test('explicit SVG downloads ignore bitmap preview flags and retain the full vec
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), original);
 });
 
-test('SVG bitmap rendering rejects active content and external resources before decoding', async () => {
+test('both SVG preview modes reject active content and external resources before decoding', async () => {
   for (const content of ['<script>alert(1)</script>', '<image href="file:///private.png"/>', '<image href="https://untrusted.test/image.png"/>']) {
     const h = await harness({ buffer: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg">${content}</svg>`), mime: 'image/svg+xml' });
-    const response = await h.run({ preview: '1', svgPreview: '1' }, 'https://public.r2.dev/projects/id/vector.svg');
-    assert.equal(response.status, 415);
+    for (const svgPreview of ['1', 'native']) {
+      const response = await h.run({ preview: '1', svgPreview }, 'https://public.r2.dev/projects/id/vector.svg');
+      assert.equal(response.status, 415);
+    }
   }
 });
 

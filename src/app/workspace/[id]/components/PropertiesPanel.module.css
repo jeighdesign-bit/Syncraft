@@ -63,14 +63,18 @@
 .generationDetails { display: flex; align-items: center; gap: 5px; flex: 1; min-width: 0; min-height: 44px; padding-left: 5px; color: #f2f2f2; }
 .generationDetails > svg { flex: 0 0 13px; }
 .generationDetails[data-disabled=true] { opacity: .5; }
+.generationBar[data-generation-phase] .generationDetails,
+.generationBar[data-generation-phase] .resolutionPicker button:disabled { opacity: 1; }
+.generationBar[data-generation-phase] .creditCost { color: #f2f2f2; }
 .generationAction { width: 100%; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .generationAction:disabled { cursor: not-allowed; }
 .generationAction .generateButton { cursor: inherit; }
-.compareBar { width: 100%; justify-content: center; color: #f2f2f2; font: inherit; text-align: left; cursor: pointer; }
+.generationBar:has(.compareBar) { padding: 0; }
+.compareBar { display: flex; align-items: center; width: 100%; min-height: 52px; border: 0; border-radius: inherit; background: transparent; justify-content: center; color: #f2f2f2; font: inherit; text-align: left; cursor: pointer; }
 .compareLabel { display: flex; align-items: center; gap: 9px; min-width: 0; font-size: 13px; font-weight: 500; line-height: 1.4; }
 .compareLabel > svg { flex-shrink: 0; opacity: .9; }
 .compareLabel > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.compareBar:hover:not(:disabled) { background: #343434; }
+.compareBar:hover:not(:disabled) { background: #fff1; }
 .compareBar:focus-visible { outline: 2px solid #dedede; outline-offset: 3px; }
 .compareBar:disabled { opacity: .5; cursor: not-allowed; }
 .resolutionPicker > div { width: 100%; max-width: 100%; }

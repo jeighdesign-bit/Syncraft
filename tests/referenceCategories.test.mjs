@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import * as resolutionPolicy from '../src/lib/extractionResolution.mjs';
+import * as workspaceSource from '../src/lib/workspaceSource.mjs';
 import ts from 'typescript';
 import * as categories from '../src/lib/referenceCategories.mjs';
 import { buildRecoveryImageInput } from '../src/lib/recoveryVision.mjs';
-import { finalArtworkRaster } from '../src/lib/artworkExport.mjs';
+import { artworkCutout, finalArtworkRaster } from '../src/lib/artworkExport.mjs';
 
 test('category selection changes the image instructions without changing removal mode', () => {
   const input = category => buildRecoveryImageInput({ imageUrls: ['source'], mode: 'UNIVERSAL_KEEP_ARTWORK',
@@ -26,8 +27,8 @@ async function panel(props = {}) {
   const source = (await readFile(new URL('../src/app/workspace/[id]/components/PropertiesPanel.js', import.meta.url), 'utf8')).replace(/^import .*;\r?\n/gm, '');
   const code = ts.transpileModule(source, { fileName: 'panel.jsx', compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS } }).outputText;
   const module = { exports: {} };
-  const icons = Object.fromEntries(['AdobeAppIcon','Download','Columns2','ChevronDown','FolderDown','Loader2','X','ImageMinus','Eraser','Scissors','Expand','WandSparkles','ArrowUp','Zap'].map(name => [name, name]));
-  const context = vm.createContext({ useRateCooldown: () => 0, reportCooldown() {},  ...resolutionPolicy, ...categories, ...icons, styles: {}, Select: 'select', ObjectLayersAction: 'ObjectLayersAction', finalArtworkRaster, module, exports: module.exports,
+  const icons = Object.fromEntries(['GenerationLogo','AdobeAppIcon','Download','Columns2','ChevronDown','FolderDown','Loader2','X','ImageMinus','Eraser','Scissors','Expand','WandSparkles','ArrowUp','Zap'].map(name => [name, name]));
+  const context = vm.createContext({ useRateCooldown: () => 0, reportCooldown() {},  ...workspaceSource, ...resolutionPolicy, ...categories, ...icons, styles: {}, Select: 'select', ObjectLayersAction: 'ObjectLayersAction', artworkCutout, finalArtworkRaster, module, exports: module.exports,
     UNIVERSAL_AVAILABLE: true, UNIVERSAL_UNAVAILABLE_MESSAGE: '', isUniversalTraceType: value => typeof value === 'string' && value.startsWith('universal'),
     CreditAmount:'CreditAmount', memo: fn => fn, useRef: current => ({ current }), useState: initial => [initial, () => {}], CREDIT_COST: { universal: 24, trace: 12 }, canResumeTraceUpscale: () => false,
     useExtractionModels: () => ({ option: null, loading: false }),

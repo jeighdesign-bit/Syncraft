@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import WorkspaceWordmark from "../components/WorkspaceWordmark";
 import { useRouter } from "next/navigation";
 import RateLimits from './RateLimits';
+import LiveCredits, { useLiveCredits } from './LiveCredits';
 import Link from "next/link";
 import { createBrowserClient } from "@supabase/ssr";
 import {
@@ -21,6 +23,7 @@ import {
   PAYMENT_STATUS,
   appearsInManualPaymentHistory,
 } from "@/lib/paymentApprovalRules.mjs";
+import { manualRevenueDate, summarizeManualPayments } from "@/lib/adminRevenue.mjs";
 import styles from "./admin.module.css";
 
 import "../globals.css";
@@ -31,7 +34,8 @@ const PENDING_TOP_UP_REFRESH_MS = 15_000;
 const pesoFormatter = new Intl.NumberFormat("en-PH", {
   style: "currency",
   currency: "PHP",
-  maximumFractionDigits: 0,
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 2,
 });
 
 function formatPeso(value) {
@@ -40,12 +44,35 @@ function formatPeso(value) {
 
 function formatDate(value) {
   return new Intl.DateTimeFormat("en-PH", {
+    timeZone: "Asia/Manila",
     dateStyle: "medium",
     timeStyle: "short",
   }).format(new Date(value));
 }
 
-function RevenueCard({ title, description, revenue, tone }) {
+const periodDate = new Intl.DateTimeFormat("en-US", {
+  month: "short", day: "numeric", timeZone: "UTC",
+});
+
+function PaymentPeriod({ label, amount, period, overall, dates }) {
+  return (
+    <div className={overall ? styles.periodItem + " " + styles.periodOverall : styles.periodItem}>
+      <span>{label}{dates && <small className={styles.periodDates}> · {dates}</small>}</span>
+      <strong>{formatPeso(amount)}</strong>
+      {period && (
+        <small className={styles.paymentCounts}>
+          {period.payments.toLocaleString()} {period.payments === 1 ? "payment" : "payments"}
+          {" · "}{period.customers.toLocaleString()} {period.customers === 1 ? "customer" : "customers"}
+        </small>
+      )}
+    </div>
+  );
+}
+
+function RevenueCard({ title, description, revenue, tone, children, historical = false }) {
+  const hasWeek = Boolean(revenue.periods?.week);
+  const today = hasWeek && new Date(revenue.todayDate);
+  const range = (start, end = today) => periodDate.formatRange(new Date(start), new Date(end));
   return (
     <article className={styles.revenueCard} data-tone={tone}>
       <div className={styles.revenueHeader}>
@@ -53,20 +80,18 @@ function RevenueCard({ title, description, revenue, tone }) {
           <p className={styles.cardEyebrow}>{title}</p>
           <p className={styles.cardDescription}>{description}</p>
         </div>
+        {children}
       </div>
-      <div className={styles.periodGrid}>
-        <div className={styles.periodItem}>
-          <span>Today</span>
-          <strong>{formatPeso(revenue.today)}</strong>
-        </div>
-        <div className={styles.periodItem}>
-          <span>This month</span>
-          <strong>{formatPeso(revenue.month)}</strong>
-        </div>
-        <div className={`${styles.periodItem} ${styles.periodOverall}`}>
-          <span>Overall</span>
-          <strong>{formatPeso(revenue.overall)}</strong>
-        </div>
+      <div className={styles.periodGrid} data-week={hasWeek}>
+        <PaymentPeriod label={historical ? "Selected day" : "Today"} amount={revenue.today} period={revenue.periods?.today}
+          dates={hasWeek && periodDate.format(today)} />
+        {hasWeek && (
+          <PaymentPeriod label={historical ? "Week to date" : "This week"} amount={revenue.week} period={revenue.periods.week}
+            dates={range(revenue.weekStart, historical ? today : revenue.weekEnd)} />
+        )}
+        <PaymentPeriod label={historical ? "Month to date" : "This month"} amount={revenue.month} period={revenue.periods?.month}
+          dates={hasWeek && range(revenue.todayDate.slice(0, 7) + "-01")} />
+        <PaymentPeriod label={historical ? "Total to date" : "Overall"} amount={revenue.overall} period={revenue.periods?.overall} overall />
       </div>
     </article>
   );
@@ -114,17 +139,17 @@ export default function AdminDashboard() {
   const [storeStats, setStoreStats] = useState({ pending: 0, fulfilled: 0, rejected: 0, total: 0 });
   const [revenue, setRevenue] = useState({ syncraft: EMPTY_REVENUE, store: EMPTY_REVENUE });
   const [approvedRequests, setApprovedRequests] = useState([]);
-  const [polarPayments, setPolarPayments] = useState([]);
+  const [reportDate, setReportDate] = useState("");
   const [reviews, setReviews] = useState([]);
   const [totalProjects, setTotalProjects] = useState(0);
-  const [activeCreditsTotal, setActiveCreditsTotal] = useState(0);
-  const [paidUsers, setPaidUsers] = useState([]);
   const [processingId, setProcessingId] = useState(null);
   const [storeProcessingId, setStoreProcessingId] = useState(null);
   const [storeProcessingAction, setStoreProcessingAction] = useState(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [hasNewRequests, setHasNewRequests] = useState(false);
   const pendingRequestVersion = useRef(0);
+  const dashboardVersion = useRef(0);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const router = useRouter();
 
   const [supabase] = useState(() => createBrowserClient(
@@ -132,16 +157,21 @@ export default function AdminDashboard() {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
   ));
 
+  const liveCredits = useLiveCredits(supabase, user);
+
   const fetchRequests = async (token, options = {}) => {
     const version = ++pendingRequestVersion.current;
+    const fullVersion = options.pendingOnly ? null : ++dashboardVersion.current;
     if (!options.silent) setLoading(true);
     if (options.manual) setIsRefreshing(true);
     try {
-      const response = await fetch(options.pendingOnly ? "/api/admin/get-dashboard?view=pending-top-ups" : "/api/admin/get-dashboard", {
+      const response = await fetch(options.pendingOnly ? "/api/admin/get-dashboard?view=pending-top-ups" : "/api/admin/get-dashboard?view=overview", {
         headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
         signal: options.signal,
       });
       const data = await response.json();
+      if (options.signal?.aborted || (!options.pendingOnly && fullVersion !== dashboardVersion.current)) return false;
       if (response.status === 401 && !options.authRetried) {
         const { data: refreshedAuth, error: refreshError } = await supabase.auth.refreshSession();
         const refreshedToken = refreshedAuth.session?.access_token;
@@ -159,6 +189,9 @@ export default function AdminDashboard() {
         throw requestError;
       }
 
+      if (!options.pendingOnly && !data.revenue?.syncraft?.periods?.week) {
+        throw new Error("Could not verify all payments. Refresh to retry.");
+      }
       const requestRows = data.requests || [];
       if (version === pendingRequestVersion.current) {
         setRequests(
@@ -168,6 +201,7 @@ export default function AdminDashboard() {
         );
       }
       if (options.pendingOnly) return true;
+      setRefreshFailed(false);
       setApprovedRequests(requestRows.filter((request) => appearsInManualPaymentHistory(request.status)));
       setStoreRequests((data.storeRequests || []).filter((request) => request.status === "pending"));
       setStoreStats({ pending: 0, fulfilled: 0, rejected: 0, total: 0, ...(data.storeStats || {}) });
@@ -175,23 +209,22 @@ export default function AdminDashboard() {
         syncraft: { ...EMPTY_REVENUE, ...(data.revenue?.syncraft || {}) },
         store: { ...EMPTY_REVENUE, ...(data.revenue?.store || {}) },
       });
-      setPolarPayments(data.polarPayments || []);
       setReviews(data.reviews || []);
       setTotalProjects(Number(data.totalProjects || 0));
-      setActiveCreditsTotal(Number(data.activeCreditsTotal || 0));
-      setPaidUsers(data.paidUsers || []);
       if (options.manual) setHasNewRequests(false);
       return true;
     } catch (error) {
-      if (options.pendingOnly) return false;
+      if (options.pendingOnly || options.signal?.aborted || fullVersion !== dashboardVersion.current) return false;
+      const unauthorized = error.status === 401 || error.status === 403;
+      setRefreshFailed(!unauthorized);
       if (error.status === 401) {
         await supabase.auth.signOut({ scope: "local" });
       }
       toast.error(error.message || "Failed to load admin data");
-      if (error.status !== 401 && error.status !== 403) console.error(error);
-      return false;
+      if (!unauthorized) console.error(error);
+      return unauthorized ? false : null;
     } finally {
-      if (!options.pendingOnly) {
+      if (fullVersion === dashboardVersion.current) {
         setLoading(false);
         setIsRefreshing(false);
       }
@@ -229,14 +262,23 @@ export default function AdminDashboard() {
         return;
       }
 
-      const isAuthorized = await fetchRequests(session.access_token);
+      const isAuthorized = await fetchRequests(session.access_token, { signal: controller.signal });
       if (controller.signal.aborted) return;
+      if (isAuthorized === null) return;
       if (!isAuthorized) {
         router.replace("/");
         return;
       }
       setUser(session.user);
 
+      const refreshDashboard = async () => {
+        if (controller.signal.aborted || document.visibilityState !== "visible") return;
+        const { data: { session: current } } = await supabase.auth.getSession();
+        if (current && !controller.signal.aborted) {
+          await fetchRequests(current.access_token, { silent: true, signal: controller.signal });
+        }
+      };
+      document.addEventListener("visibilitychange", refreshDashboard, { signal: controller.signal });
       realtimeChannel = supabase
         .channel("admin_payment_requests")
         .on("postgres_changes", { event: "INSERT", schema: "public", table: "payment_requests" }, (payload) => {
@@ -244,30 +286,22 @@ export default function AdminDashboard() {
           setHasNewRequests(true);
           void refreshPendingTopUps();
         })
-        .on("postgres_changes", { event: "UPDATE", schema: "public", table: "payment_requests" }, () => {
-          fetchRequests(session.access_token, { silent: true });
-        })
+        .on("postgres_changes", { event: "UPDATE", schema: "public", table: "payment_requests" }, refreshDashboard)
         .on("postgres_changes", { event: "INSERT", schema: "public", table: "store_requests" }, (payload) => {
           toast.success(`New store request from ${payload.new?.email || "a customer"}`);
-          fetchRequests(session.access_token, { silent: true });
+          void refreshDashboard();
         })
-        .on("postgres_changes", { event: "UPDATE", schema: "public", table: "store_requests" }, () => {
-          fetchRequests(session.access_token, { silent: true });
-        })
+        .on("postgres_changes", { event: "UPDATE", schema: "public", table: "store_requests" }, refreshDashboard)
         .subscribe();
 
       pendingRefreshInterval = setInterval(refreshPendingTopUps, PENDING_TOP_UP_REFRESH_MS);
-      document.addEventListener("visibilitychange", refreshPendingTopUps);
-      fallbackInterval = setInterval(() => {
-        fetchRequests(session.access_token, { silent: true });
-      }, 5 * 60_000);
+      fallbackInterval = setInterval(refreshDashboard, 5 * 60_000);
     };
 
     checkAdmin();
     return () => {
       controller.abort();
       clearInterval(pendingRefreshInterval);
-      document.removeEventListener("visibilitychange", refreshPendingTopUps);
       if (fallbackInterval) clearInterval(fallbackInterval);
       if (realtimeChannel) supabase.removeChannel(realtimeChannel);
     };
@@ -281,6 +315,7 @@ export default function AdminDashboard() {
   }, [requests.length, storeRequests.length]);
 
   const handleManualRefresh = async () => {
+    liveCredits.refresh.current?.();
     const { data: { session } } = await supabase.auth.getSession();
     if (session) fetchRequests(session.access_token, { silent: true, manual: true });
   };
@@ -353,6 +388,7 @@ export default function AdminDashboard() {
       const data = await response.json();
       if (!response.ok) throw new Error(data.error);
 
+      if (data.addedCredits) liveCredits.refresh.current?.();
       toast.success(markOnly
         ? "Marked as paid without adding credits."
         : `Approved and added ${data.addedCredits} credits to ${request.email}.`
@@ -378,22 +414,36 @@ export default function AdminDashboard() {
       </main>
     );
   }
+  if (!user && refreshFailed) {
+    return (
+      <main className={styles.loadingScreen}>
+        <span role="alert">Could not verify all payments. Totals are unavailable.</span>
+        <button className={styles.secondaryButton} type="button" onClick={() => window.location.reload()}>Retry</button>
+      </main>
+    );
+  }
   if (!user) return null;
 
   const estimatedCost = totalProjects * COST_PER_PROJECT;
-  const estimatedProfit = revenue.syncraft.overall - estimatedCost;
+  const latestDay = revenue.syncraft.todayDate;
+  const historical = Boolean(reportDate && reportDate < latestDay);
+  const report = historical
+    ? summarizeManualPayments(approvedRequests, new Date(reportDate + "T12:00:00+08:00"))
+    : revenue.syncraft;
+  const manualPayments = report.periods.overall.payments;
 
   return (
     <main className={styles.page}>
       <div className={styles.shell}>
         <header className={styles.topbar}>
           <button className={styles.brandButton} type="button" onClick={() => router.push("/")}>
-            <img src="/logo.svg" alt="Syncraft" />
-            <span>Admin</span>
+            <WorkspaceWordmark />
+            <span className={styles.adminLabel}>Admin</span>
           </button>
           <div className={styles.topbarActions}>
             <Link className={styles.secondaryButton} href="/admin/generations">Generation history</Link>
             <Link className={styles.secondaryButton} href="/admin/community">Community logos</Link>
+            <Link className={styles.secondaryButton} href="/admin/shop-applications">Shop applications</Link>
             {process.env.NODE_ENV !== "production" && (
               <Link className={styles.secondaryButton} href="/admin/finance">
                 <WalletCards size={16} aria-hidden="true" />
@@ -416,7 +466,9 @@ export default function AdminDashboard() {
             <h1>Business overview</h1>
             <p>Revenue, customer payments, credits, and store fulfillment in one place.</p>
           </div>
-          <span className={styles.liveBadge}><i /> Live data</span>
+          <span className={styles.liveBadge} role="status">
+            {refreshFailed ? "Refresh failed · showing last successful totals" : <>Updated {formatDate(revenue.syncraft.asOf)} PHT</>}
+          </span>
         </section>
 
         <RateLimits supabase={supabase} />
@@ -431,17 +483,33 @@ export default function AdminDashboard() {
           </div>
           <div className={styles.businessPanel} data-tone="syncraft">
             <RevenueCard
-              title="Revenue"
-              description="Approved top-ups and paid automated plans"
-              revenue={revenue.syncraft}
+              title="Manual payment revenue"
+              description="By credit date, or submission date if unmatched · Wed–Tue payout week · Philippine time"
+              revenue={report}
+              historical={historical}
               tone="syncraft"
-            />
+            >
+              <div className={styles.reportControls}>
+                <label>
+                  Through
+                  <input
+                    type="date"
+                    value={historical ? reportDate : latestDay}
+                    max={latestDay}
+                    onChange={event => {
+                      if (event.target.validity.valid) setReportDate(event.target.value);
+                    }}
+                  />
+                </label>
+                {historical && <button type="button" onClick={() => setReportDate("")}>Today</button>}
+              </div>
+            </RevenueCard>
             <div className={styles.businessMetrics}>
               <MetricCard label="Pending top-ups" value={requests.length.toLocaleString()} detail="Needs review" tone={hasNewRequests ? "alert" : "neutral"} />
-              <MetricCard label="Active credits" value={activeCreditsTotal.toLocaleString()} detail="Across paid users" tone="accent" />
-              <MetricCard label="Projects" value={totalProjects.toLocaleString()} detail="Total processed" />
+              <MetricCard label="Active credits" value={liveCredits.ranked?.total.toLocaleString() ?? "—"} detail={liveCredits.failed ? "Sync delayed" : "Across all accounts"} tone="accent" />
+              <MetricCard label="Projects" value={totalProjects.toLocaleString()} detail="Across all accounts" />
               <MetricCard label="Estimated cost" value={formatPeso(estimatedCost)} detail={`${formatPeso(COST_PER_PROJECT)} per project`} />
-              <MetricCard label="Profit" value={formatPeso(estimatedProfit)} detail="Revenue less est. cost" tone="success" />
+              <MetricCard label="Average manual payment" value={manualPayments ? formatPeso(report.overall / manualPayments) : "—"} detail={historical ? "Through selected date" : "All approved manual payments"} tone="success" />
             </div>
             <div className={styles.businessDetails}>
         <section className={styles.panel}>
@@ -470,9 +538,8 @@ export default function AdminDashboard() {
           )}
         </section>
 
-        <div className={styles.twoColumnGrid}>
           <section className={styles.panel}>
-            <SectionHeader title="Manual payment history" description="Approved and previously recorded manual transfers." count={approvedRequests.length} />
+            <SectionHeader title="Manual payment history" description="Only Paid entries count toward revenue. Recorded entries are excluded." count={approvedRequests.length} />
             {approvedRequests.length === 0 ? (
               <EmptyState title="No approved payments" description="Approved manual payments appear here." />
             ) : (
@@ -480,7 +547,10 @@ export default function AdminDashboard() {
                 {approvedRequests.map((request) => (
                   <article className={styles.compactRow} key={request.id}>
                     <div className={styles.rowBody}>
-                      <span className={styles.rowMeta}>{formatDate(request.created_at)}</span>
+                      <span className={styles.rowMeta}>
+                        {request.date_source === "linked" ? "Credited" : request.date_source === "matched" ? "Matched credit" : "Submitted"}
+                        {" · "}{formatDate(manualRevenueDate(request))}
+                      </span>
                       <strong>{request.email}</strong>
                       <span>{request.plan} · {request.credits || "—"} credits · {request.amount ? formatPeso(request.amount / 100) : "Legacy price"} · {request.reference_number || "No reference"}</span>
                     </div>
@@ -492,27 +562,6 @@ export default function AdminDashboard() {
               </div>
             )}
           </section>
-
-          <section className={styles.panel}>
-            <SectionHeader title="Polar payments" description="Latest Visa and Mastercard checkout activity." count={polarPayments.length} />
-            {polarPayments.length === 0 ? (
-              <EmptyState title="No Polar payments" description="Completed and pending Polar transactions appear here." />
-            ) : (
-              <div className={styles.list}>
-                {polarPayments.map((payment) => (
-                  <article className={styles.compactRow} key={payment.id}>
-                    <div className={styles.rowBody}>
-                      <span className={styles.rowMeta}>{formatDate(payment.created_at)}</span>
-                      <strong>{payment.email}</strong>
-                      <span>{payment.plan} · {payment.credits} credits · {payment.currency} {(Number(payment.amount || 0) / 100).toLocaleString()}</span>
-                    </div>
-                    <span className={styles.statusPill} data-status={payment.status}>{payment.status}</span>
-                  </article>
-                ))}
-              </div>
-            )}
-          </section>
-        </div>
 
         <div className={styles.twoColumnGrid}>
           <section className={styles.panel}>
@@ -535,24 +584,7 @@ export default function AdminDashboard() {
             )}
           </section>
 
-          <section className={styles.panel}>
-            <SectionHeader title="Paid users" description="Users with remaining credits." count={paidUsers.length} />
-            {paidUsers.length === 0 ? (
-              <EmptyState title="No paid users" description="Paid customers will appear here." />
-            ) : (
-              <div className={styles.list}>
-                {paidUsers.map((paidUser) => (
-                  <article className={styles.compactRow} key={paidUser.id}>
-                    <div className={styles.rowBody}>
-                      <strong>{paidUser.email}</strong>
-                      <span>Joined {new Date(paidUser.created_at).toLocaleDateString("en-PH")}</span>
-                    </div>
-                    <span className={styles.creditBadge}>{Number(paidUser.credits || 0).toLocaleString()} credits</span>
-                  </article>
-                ))}
-              </div>
-            )}
-          </section>
+          <LiveCredits supabase={supabase} state={liveCredits} />
         </div>
 
             </div>

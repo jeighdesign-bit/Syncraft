@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import WorkspaceWordmark from '../components/WorkspaceWordmark';
 import Link from 'next/link';
 import { ArrowLeft, ArrowRight, ArrowUpRight, Check, CheckCircle2, Globe, Shapes, RefreshCw, Loader2 } from 'lucide-react';
 import { createClient } from '@/utils/supabase/client';
@@ -138,7 +139,7 @@ export default function CommunityPortal({ admin = false, embedded = false, onBus
 
   const Content = embedded ? 'div' : 'main';
   return <div className={`${styles.page}${embedded ? ` ${styles.embedded}` : ''}`}>
-    {!embedded && <header className={styles.header}><Link href={admin ? '/admin' : '/workspace'} aria-label={admin ? 'Back to admin dashboard' : 'Back to workspace'}><ArrowLeft size={18} aria-hidden="true" /><img src="/logo.svg" alt="Syncraft" width="120" height="28" /></Link><span>COMMUNITY</span></header>}
+    {!embedded && <header className={styles.header}><Link href={admin ? '/admin' : '/workspace'} aria-label={admin ? 'Back to admin dashboard' : 'Back to workspace'}><ArrowLeft size={18} aria-hidden="true" /><WorkspaceWordmark width={120} height={28} /></Link><span>COMMUNITY</span></header>}
     <Content className={styles.main}>
       {!embedded && <div className={styles.intro}><span className={styles.eyebrow}>{admin ? 'COMMUNITY REVIEW' : 'A LITTLE VISIBILITY FOR YOUR BUSINESS'}</span><h1>{admin ? 'Community submissions' : 'Meet Our Community'}</h1><p>{admin ? 'Review each business, logo and destination link before publishing. Only approve genuine, relevant businesses with permission to display their logo.' : 'Put your sublimation business in the spotlight.'}</p></div>}
       {notice && <div role="status" className={styles.notice}>{notice}</div>}

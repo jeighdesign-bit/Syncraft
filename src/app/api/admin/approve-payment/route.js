@@ -80,12 +80,14 @@ export async function POST(request) {
         return NextResponse.json({ error: "Failed to update credits." }, { status: 500 });
       }
 
-      // Log the transaction
-      await adminSupabase.from('credit_logs').insert({
+      // Link the successful grant to its request for Manila-date reporting.
+      const { error: logError } = await adminSupabase.from('credit_logs').insert({
         user_id: claimedRequest.user_id,
         action: 'Top-Up via manual payment',
-        amount: creditsToAdd
+        amount: creditsToAdd,
+        metadata: { payment_request_id: claimedRequest.id },
       });
+      if (logError) console.error('[Admin] Could not log manual grant:', logError.message);
 
       const isCurrentEliteOffer = claimedRequest.plan === "elite"
         && Number(claimedRequest.amount || CREDIT_PLANS.elite.amount) === CREDIT_PLANS.elite.amount

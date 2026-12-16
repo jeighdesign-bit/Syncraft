@@ -63,7 +63,7 @@ export function decodeCandidates(content) {
 }
 
 export async function detectObjects(source, send = fetch, model = process.env.OBJECT_LAYERS_GEMINI_MODEL || 'gemini-3.5-flash-lite') {
-  const key = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  const key = process.env.SEPARATE_ART_GEMINI_API_KEY || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   if (!key) throw layerError('The local mask service needs a Gemini API key.', 503);
   const image = await sharp(source).resize({ width: 1024, height: 1024, fit: 'inside', withoutEnlargement: true })
     .flatten({ background: '#888888' }).jpeg({ quality: 92 }).toBuffer();

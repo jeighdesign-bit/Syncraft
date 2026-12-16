@@ -3,12 +3,13 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import * as resolutionPolicy from '../src/lib/extractionResolution.mjs';
+import * as workspaceSource from '../src/lib/workspaceSource.mjs';
 import ts from 'typescript';
 import { CREDIT_COST } from '../src/lib/pricing.js';
 import * as availability from '../src/lib/universalAvailability.mjs';
 import { REFERENCE_CATEGORIES, normalizeReferenceCategory } from '../src/lib/referenceCategories.mjs';
 import { canResumeTraceUpscale } from '../src/lib/traceRequestPolicy.mjs';
-import { finalArtworkRaster, artworkExportName } from '../src/lib/artworkExport.mjs';
+import { artworkCutout, finalArtworkRaster, artworkExportName } from '../src/lib/artworkExport.mjs';
 import { getWorkspaceMode } from '../src/lib/workspaceMode.js';
 
 const CreditAmount=({amount,unit='credits'})=>react.createElement('span',{'data-credit-amount':''},amount,unit || 'credits');
@@ -27,10 +28,10 @@ async function panel(props={}) {
   const callbacks=Object.fromEntries(['onExecuteTrace','onRetryVector','onResumeUpscale','onReferenceCategoryChange','onVectorColorsChange',
     'onOpenAiEdit','onOpenRemoveBg','onOpenErase','onOpenCrop','onEnterExtend','onProceedExtend','onCancelExtend',
     'onDownloadSvg','onDownloadPsd','onDownloadRaster','onDownloadAll','onOpenCompare','onOpenTopUp'].map(name=>[name,()=>{events.push(name);} ]));
-  const context=vm.createContext({ useRateCooldown: () => 0, reportCooldown() {}, ...resolutionPolicy,...availability,UNIVERSAL_AVAILABLE:props.universalAvailable ?? availability.UNIVERSAL_AVAILABLE,CreditAmount,styles:{generationBar:'generation-bar',generateButton:'generate-action',compareBar:'compare-bar'},Select:'select',ObjectLayersAction:'ObjectLayersAction',React:react,memo:fn=>fn,useRef:current=>({current}),useState:value=>[value,()=>{}],CREDIT_COST,
-    REFERENCE_CATEGORIES,normalizeReferenceCategory,canResumeTraceUpscale,finalArtworkRaster,
+  const context=vm.createContext({ useRateCooldown: () => 0, reportCooldown() {}, ...workspaceSource, ...resolutionPolicy,...availability,UNIVERSAL_AVAILABLE:props.universalAvailable ?? availability.UNIVERSAL_AVAILABLE,CreditAmount,styles:{generationBar:'generation-bar',generateButton:'generate-action',compareBar:'compare-bar'},Select:'select',ObjectLayersAction:'ObjectLayersAction',React:react,memo:fn=>fn,useRef:current=>({current}),useState:value=>[value,()=>{}],CREDIT_COST,
+    REFERENCE_CATEGORIES,normalizeReferenceCategory,canResumeTraceUpscale,artworkCutout,finalArtworkRaster,
     useExtractionModels:()=>({option:null,loading:false}),
-    ...Object.fromEntries(['AdobeAppIcon','Download','Columns2','ChevronDown','FolderDown','Loader2','X','ImageMinus','Eraser','Scissors','Expand','WandSparkles','ArrowUp','Zap'].map(name=>[name,name])),
+    ...Object.fromEntries(['GenerationLogo','AdobeAppIcon','Download','Columns2','ChevronDown','FolderDown','Loader2','X','ImageMinus','Eraser','Scissors','Expand','WandSparkles','ArrowUp','Zap'].map(name=>[name,name])),
   });
   const component=vm.runInContext(code,context);
   return {events,tree:component({project,traceState:'idle',userCredits:100,vectorColors:'auto',readOnly:false,...callbacks,...props})};
@@ -77,7 +78,7 @@ async function workspace(traceType='universal') {
   let stateIndex=0,hookProps;
   const componentNames=['BackToWorkspace','Eye','Pencil','CheckCircle2','Share2','SplitViewCanvas','PropertiesPanel','UpscalePropertiesPanel','WorkspacePropertiesSidebar',
     'CropModal','EraseModal','ArtworkEditModal','RemoveBgModal','CompareModal','NoCreditsModal','TopUpModal','AccountCreditMenu','ShortcutsModal','ShareProjectModal'];
-  const context=vm.createContext({...resolutionPolicy,...availability,normalizeReferenceCategory,artworkExportName,getWorkspaceMode,React:react,
+  const context=vm.createContext({...workspaceSource, ...resolutionPolicy,...availability,normalizeReferenceCategory,artworkExportName,finalArtworkRaster,getWorkspaceMode,React:react,
     useState:initial=>{const name=stateNames[stateIndex++];states[name]=name in seed?seed[name]:initial;return [states[name],value=>{states[name]=typeof value==='function'?value(states[name]):value;}];},
     useCallback:fn=>fn,useEffect(){},useMemo:fn=>fn(),useRef:initial=>({current:initial}),
     useParams:()=>({id:'p'}),useRouter:()=>({push(){}}),createClient:()=>({}),
@@ -119,6 +120,38 @@ test('garment workspace and its Generate action remain available to owners',asyn
   const garmentPanel=await panel({project:{...project,trace_type:'mockup',generated_image_url:null}});
   const generate=nodes(garmentPanel.tree).find(node=>node.type==='button' && node.props['aria-label']?.startsWith('Generate now'));
   assert.equal(generate.props.disabled,false);
+});
+
+test('Remove BG only unlocks with artwork and shows a saved cutout without another price', async () => {
+  for (const trace_type of ['logo', 'mockup']) {
+    const original = { ...project, trace_type, generated_image_url: null };
+    const action = h => nodes(h.tree).find(node => node.type === 'button' && text(node).includes('Remove BG'));
+    const empty = await panel({ project: original });
+    assert.equal(action(empty).props.disabled, true);
+    action(empty).props.onClick();
+    assert.deepEqual(empty.events, []);
+    const result = { ...original, generated_image_url: 'flat.png', upscaled_image_url: 'hd.png' };
+    const ready = await panel({ project: result });
+    assert.equal(action(ready).props.disabled, false);
+    action(ready).props.onClick();
+    assert.deepEqual(ready.events, ['onOpenRemoveBg']);
+    const saved = await panel({ project: { ...result, canvas_data: { background_cutout: { source:'hd.png', url:'cutout.png' } } } });
+    assert.match(text(action(saved)), /View PNG/);
+  }
+});
+
+test('saving Erase Noise updates the workspace source and enables a fresh generation without reopening crop', async () => {
+  const h = await workspace('mockup');
+  const eraser = nodes(h.tree).find(node => node.type === 'EraseModal');
+  eraser.props.onEraseApplied('https://storage.test/edited-image.jpg');
+  assert.equal(h.states.project.original_image_url, 'https://storage.test/edited-image.jpg');
+  assert.equal(h.states.project.generated_image_url, null);
+  assert.equal(h.states.showCropModal, false);
+  const updated = await panel({ project: h.states.project });
+  const button = nodes(updated.tree).find(node => node.props?.['aria-label']?.startsWith('Generate now'));
+  assert.equal(button.props.disabled, false);
+  button.props.onClick();
+  assert.deepEqual(updated.events, ['onExecuteTrace']);
 });
 
 test('garment and logo selectors update the Generate Now price immediately across 12, 16 and 24 credits', async () => {
@@ -166,10 +199,13 @@ test('paid artwork actions disclose their existing costs and local edits remain 
   }
 });
 
-test('resolution selection is locked during a run and hidden while resuming saved artwork', async () => {
+test('resolution is locked while saving a crop and hidden during generation or resume', async () => {
   let changes = 0;
-  const busy = await panel({ project: { ...project, trace_type: 'mockup', generated_image_url: null }, traceState: 'step1', onExtractionResolutionChange: () => { changes++; } });
-  const selector = nodes(busy.tree).find(node => node.props?.['aria-label'] === 'Extraction resolution');
+  const props = { project: { ...project, trace_type: 'mockup', generated_image_url: null }, onExtractionResolutionChange: () => { changes++; } };
+  const busy = await panel({ ...props, traceState: 'step1' });
+  assert.equal(nodes(busy.tree).some(node => node.props?.['aria-label'] === 'Extraction resolution'), false);
+  const saving = await panel({ ...props, isSavingCrop: true });
+  const selector = nodes(saving.tree).find(node => node.props?.['aria-label'] === 'Extraction resolution');
   assert.equal(selector.props.disabled, true);
   selector.props.onChange({ target: { value: '4K' } });
   assert.equal(changes, 0);
@@ -217,7 +253,10 @@ test('garment, logo and Universal share the rounded Generate and arrow-free Comp
     assert.deepEqual(h.events, ['onExecuteTrace']);
     const done = await panel({ ...props, project: { ...props.project, svg_url: 'saved-vector' } });
     const compare = nodes(done.tree).find(node => node.type === 'button' && text(node).includes('Compare before & after'));
-    assert.equal(compare.props.className, 'generation-bar compare-bar');
+    const completedBar = nodes(done.tree).find(node => node.props?.['data-generation-progress']);
+    assert.equal(completedBar.props['data-generation-phase'], 'complete');
+    assert.ok(nodes(completedBar).includes(compare));
+    assert.equal(compare.props.className, 'compare-bar');
     assert.equal(nodes(compare).some(node => node.type === 'Columns2'), true);
     assert.equal(nodes(compare).some(node => node.type === 'ArrowUp'), false);
     compare.props.onClick();
@@ -225,7 +264,31 @@ test('garment, logo and Universal share the rounded Generate and arrow-free Comp
   }
 });
 
-test('free resume and retry use the shared bar for all extraction tools, without a duplicate Processing label', async () => {
+test('extraction bars show the shared progress fill and looping logo only during generation', async () => {
+  for (const trace_type of ['mockup', 'logo', 'universal']) {
+    const props = { project: { ...project, trace_type, generated_image_url: null }, universalAvailable: true };
+    for (const traceState of ['step1', 'step2', 'step3', 'idle']) {
+      const { tree } = await panel({ ...props, traceState, isSavingCrop: traceState === 'idle' });
+      const bar = nodes(tree).find(node => node.props?.className === 'generation-bar');
+      const button = nodes(tree).find(node => node.props?.className === 'generate-action');
+      const busy = traceState !== 'idle';
+      assert.equal(bar.props['data-generation-progress'], true);
+      assert.equal(bar.props['data-generation-phase'], busy ? traceState : undefined);
+      assert.equal(button.props.disabled, true);
+      assert.equal(button.props['aria-busy'], busy);
+      if (busy) {
+        assert.equal(text(bar).trim(), 'Generating');
+        assert.equal(button.props['aria-label'], 'Generating');
+        assert.equal(button.props.title, 'Generating');
+      }
+      assert.equal(nodes(button).some(node => node.type === 'ArrowUp'), !busy);
+      assert.equal(nodes(button).some(node => node.type === 'Loader2'), false);
+      assert.equal(button.props.children[0].type === 'GenerationLogo', busy);
+    }
+  }
+});
+
+test('resume and retry show only Generating while active across extraction tools', async () => {
   for (const trace_type of ['mockup', 'logo', 'universal']) {
     for (const retry of [false, true]) {
       const props = { project: { ...project, trace_type, upscaled_image_url: retry ? 'saved-hd' : null }, universalAvailable: true };
@@ -238,7 +301,12 @@ test('free resume and retry use the shared bar for all extraction tools, without
       const action = nodes(bar).find(node => node.props?.className === 'generate-action');
       action.props.onClick();
       assert.deepEqual(h.events, [retry ? 'onRetryVector' : 'onResumeUpscale']);
-      const busy = await panel({ ...props, traceState: 'step2' });
+      assert.equal(bar.props['data-generation-phase'], undefined);
+      const traceState = retry ? 'step3' : 'step2';
+      const busy = await panel({ ...props, traceState });
+      const busyBar = nodes(busy.tree).find(node => node.props?.className === 'generation-bar');
+      assert.equal(busyBar.props['data-generation-phase'], traceState);
+      assert.equal(text(busyBar).trim(), 'Generating');
       assert.equal(nodes(busy.tree).find(node => node.props?.className === 'generate-action').props.disabled, true);
       assert.doesNotMatch(text(busy.tree), /Processing\.\.\./);
     }

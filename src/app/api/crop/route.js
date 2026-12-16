@@ -3,6 +3,7 @@ import { adminSupabase } from "@/lib/supabase";
 import { isAllowedStorageUrl } from "@/lib/ssrf";
 import { getProjectAccess, PROJECT_ACCESS } from "@/lib/projectAccess";
 import { universalUnavailableResponse } from "@/lib/universalAvailability.mjs";
+import { sourceEditPatch } from "@/lib/workspaceSource.mjs";
 
 export const maxDuration = 30;
 
@@ -20,7 +21,7 @@ export async function POST(request) {
     }
     // ─────────────────────────────────────────────────────────────────────────
 
-    const { projectId, croppedImageUrl } = await request.json();
+    const { projectId, croppedImageUrl, operation = "crop", sourceUrl } = await request.json();
 
     if (!projectId || !croppedImageUrl) {
       return NextResponse.json({ error: "Missing required fields (projectId, croppedImageUrl)" }, { status: 400 });
@@ -36,44 +37,42 @@ export async function POST(request) {
     // Update project in Supabase — only if the user owns it
     const { project: ownedProject } = await getProjectAccess(user.id, projectId, {
       required: PROJECT_ACCESS.EDIT,
-      select: 'id,user_id,created_at,trace_type,canvas_data',
+      select: 'id,user_id,created_at,trace_type,canvas_data,original_image_url,generated_image_url',
     });
     if (!ownedProject) return NextResponse.json({ error: "Project not found" }, { status: 404 });
     const unavailable = universalUnavailableResponse(ownedProject.trace_type);
     if (unavailable) return unavailable;
 
-    const baseReset = {
-      original_image_url: croppedImageUrl,
-      generated_image_url: null,
-      upscaled_image_url: null,
-      svg_url: null,
-      zip_url: null,
-      zip_signature: null,
-      zip_generated_at: null
-    };
+    if (operation === "erase" && sourceUrl !== ownedProject.original_image_url) {
+      return NextResponse.json({ error: "The source changed. Reopen the project before erasing." }, { status: 409 });
+    }
+    const baseReset = sourceEditPatch(ownedProject, croppedImageUrl, operation);
     const reset = ownedProject.trace_type === 'universal'
       ? {
           ...baseReset,
           canvas_data: {
-            ...(ownedProject.canvas_data || {}),
+            ...baseReset.canvas_data,
             universal_mode_selection_version: 2,
             universal_mode: Number(ownedProject.canvas_data?.universal_mode_selection_version) >= 2
               ? ownedProject.canvas_data?.universal_mode
                 || ownedProject.canvas_data?.universal_recovery?.mode
                 || 'UNIVERSAL_KEEP_ARTWORK'
               : 'UNIVERSAL_KEEP_ARTWORK',
-            universal_recovery: null,
           },
           credit_deducted: false,
           refunded: false,
         }
       : baseReset;
-    const { error } = await adminSupabase
+    const { data: saved, error } = await adminSupabase
       .from('projects')
       .update(reset)
-      .eq('id', projectId);
+      .eq('id', projectId)
+      .eq('original_image_url', ownedProject.original_image_url)
+      .select('id')
+      .maybeSingle();
 
     if (error) throw error;
+    if (!saved) return NextResponse.json({ error: "The source changed. Reopen the project before editing." }, { status: 409 });
 
     return NextResponse.json({ success: true, cropped_image_url: croppedImageUrl });
 

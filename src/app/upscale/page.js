@@ -3,8 +3,9 @@
 import CreditAmount from '@/components/CreditAmount';
 import GenerateButton from "@/components/GenerateButton";
 import BackToWorkspace from "@/components/BackToWorkspace";
+import { useImageZoom } from "@/lib/useImageZoom";
 import { useState, useRef, useEffect } from "react";
-import { Loader2, Download, Wand2, ShieldAlert, Clock, Upload } from "lucide-react";
+import { Download, Wand2, ShieldAlert, Clock, Upload } from "lucide-react";
 import { toast } from "@/components/Toast";
 import { createClient } from "@/utils/supabase/client";
 import { useRouter } from "next/navigation";
@@ -32,28 +33,7 @@ export default function UpscalePage() {
   const [showTopUpModal, setShowTopUpModal] = useState(false);
   const [recentUpscales, setRecentUpscales] = useState([]);
   
-  const scrollContainerRef = useRef(null);
-  const [zoom, setZoom] = useState(1);
-  const currentZoom = useRef(1);
-
-  useEffect(() => {
-    currentZoom.current = zoom;
-  }, [zoom]);
-
-  useEffect(() => {
-    const handleWheel = (e) => {
-      e.preventDefault();
-      const z = currentZoom.current;
-      const delta = Math.sign(e.deltaY) * 0.15;
-      const newZ = Math.min(Math.max(0.25, z - delta), 5);
-      if (newZ !== z) setZoom(newZ);
-    };
-    const el = scrollContainerRef.current;
-    if (el) el.addEventListener("wheel", handleWheel, { passive: false });
-    return () => {
-      if (el) el.removeEventListener("wheel", handleWheel);
-    };
-  }, [previewImage, upscaledImage]); // attach when image renders
+  const { handlers, imageStyle } = useImageZoom({ source: upscaledImage || previewImage, min: 0.25, step: 0.15 });
 
   useEffect(() => {
     const fetchSession = async () => {
@@ -297,17 +277,15 @@ export default function UpscalePage() {
             ) : (
               <div style={{ width: "100%", height: "100%", position: "relative", overflow: "hidden", display: "flex", flexDirection: "column" }}>
                 <div 
-                  ref={scrollContainerRef}
+                  {...handlers}
                   style={{ 
                     flex: 1,
                     width: "100%", height: "100%", 
-                    overflow: "auto", 
+                    overflow: "clip",
                     display: "flex", alignItems: "center", justifyContent: "center"
                   }}
                 >
-                  <div style={{ zoom: zoom, transition: "zoom 0.1s ease-out", display: "flex", justifyContent: "center", alignItems: "center", minWidth: "100%", minHeight: "100%" }}>
-                    <img src={upscaledImage || previewImage} style={{ maxWidth: "100%", maxHeight: "100%", objectFit: "contain", filter: "drop-shadow(0 10px 20px rgba(0,0,0,0.8))" }} alt="Preview" />
-                  </div>
+                  <img src={upscaledImage || previewImage} draggable={false} style={{ ...imageStyle, maxWidth: "100%", maxHeight: "100%", objectFit: "contain", filter: "drop-shadow(0 10px 20px rgba(0,0,0,0.8))" }} alt="Preview" />
                 </div>
               </div>
             )}
@@ -322,9 +300,8 @@ export default function UpscalePage() {
               <span>Actions</span>
             </div>
             
-            <GenerateButton onClick={handleUpscale} disabled={isProcessing || (!previewImage && !upscaledImage)}>
-              {isProcessing ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}
-              {isProcessing ? "Creating Workspace…" : "Continue to Workspace"}
+            <GenerateButton busy={isProcessing} busyLabel="Creating Workspace…" icon={<Wand2 size={14} />} onClick={handleUpscale} disabled={isProcessing || (!previewImage && !upscaledImage)}>
+              Continue to Workspace
             </GenerateButton>
 
             <button 

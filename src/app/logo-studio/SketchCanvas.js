@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { zoomMotion } from '@/lib/workspacePreview.mjs';
 import { createPortal } from 'react-dom';
 import { Download, Eraser, Grid3X3, ImagePlus, Maximize2, MousePointer2, PaintBucket, Palette, Pencil, Redo2, Square, Trash2, Type, Undo2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { floodFillSketchPixels, mirroredSketchPositions, SKETCH_SIZE, smoothSketchPoints } from './sketchDrawing.mjs';
@@ -111,6 +112,35 @@ export default function SketchCanvas({ onChange, disabled }) {
   const [vertical, setVertical] = useState(false); const [horizontal, setHorizontal] = useState(false); const [zoomIndex, setZoomIndex] = useState(1);
   const [selectedIndex, setSelectedIndex] = useState(null); const [pendingText, setPendingText] = useState(null); const [message, setMessage] = useState('');
 
+  const sketchMotion = useRef(null);
+  const previousSketch = useRef(null);
+  function zoomSketch(index) {
+    if (active.current || index === zoomIndex) return;
+    previousSketch.current = { rect: canvasRef.current.getBoundingClientRect(), zoom: ZOOMS[zoomIndex] };
+    setZoomIndex(index);
+  }
+
+  useLayoutEffect(() => {
+    const previous = previousSketch.current;
+    previousSketch.current = null;
+    if (!expanded || !previous?.rect.width) return;
+    sketchMotion.current?.cancel();
+    const surface = canvasRef.current.parentElement;
+    const stage = surface.parentElement;
+    const box = stage.getBoundingClientRect();
+    const before = previous.rect;
+    const scale = surface.offsetWidth / before.width;
+    stage.scrollLeft = (box.left + box.width / 2 - before.left) * scale - stage.clientWidth / 2;
+    stage.scrollTop = (box.top + box.height / 2 - before.top) * scale - stage.clientHeight / 2;
+    const after = surface.getBoundingClientRect();
+    const motion = zoomMotion(ZOOMS[zoomIndex] - previous.zoom);
+    if (!motion.duration || !surface.animate || !after.width) return;
+    sketchMotion.current = surface.animate([
+      { transform: `translate(${before.left - after.left}px, ${before.top - after.top}px) scale(${before.width / after.width})` },
+      { transform: 'translate(0, 0) scale(1)' },
+    ], motion);
+  }, [expanded, zoomIndex]);
+
   function redraw(preview = null, previewScene = scene.current) {
     const canvas = canvasRef.current; if (!canvas) return;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -136,6 +166,7 @@ export default function SketchCanvas({ onChange, disabled }) {
   }
   function begin(event) {
     if (disabled) return;
+    sketchMotion.current?.cancel();
     event.preventDefault();
     const [x, y] = point(event, tool === 'shape' || tool === 'text');
     if (tool === 'text') { setPendingText({ x, y, text: '' }); return; }
@@ -219,7 +250,7 @@ export default function SketchCanvas({ onChange, disabled }) {
   const selection = selectedIndex == null ? null : bounds(scene.current.actions[selectedIndex]);
   const canUndo = historyIndex.current > 0; const canRedo = historyIndex.current < history.current.length - 1;
   const toolButton = (name, label, icon) => <button key={name} type="button" disabled={disabled} aria-label={label} title={label} aria-pressed={tool === name} onClick={() => chooseTool(name)}>{icon}</button>;
-  const surface = <div className={styles.sketchSurface} style={expanded ? { width: `${ZOOMS[zoomIndex] * 100}%` } : undefined}>
+  const surface = <div className={styles.sketchSurface} style={expanded ? { width: `${ZOOMS[zoomIndex] * 100}%`, transformOrigin: '0 0' } : undefined}>
     <canvas ref={canvasRef} width={SKETCH_SIZE} height={SKETCH_SIZE} aria-label="Sketch your logo" onPointerDown={begin} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish} />
     {grid && <div className={styles.sketchGrid} aria-hidden="true" style={{ backgroundSize: `${gridSize / SKETCH_SIZE * 100}% ${gridSize / SKETCH_SIZE * 100}%` }} />}
     {vertical && <div className={`${styles.sketchAxis} ${styles.sketchAxisVertical}`} aria-hidden="true" />}
@@ -267,7 +298,7 @@ export default function SketchCanvas({ onChange, disabled }) {
         {panel === 'symmetry' && <><label className={styles.sketchToggle}><input type="checkbox" checked={vertical} onChange={event => setVertical(event.target.checked)} /> Vertical</label>
           <label className={styles.sketchToggle}><input type="checkbox" checked={horizontal} onChange={event => setHorizontal(event.target.checked)} /> Horizontal</label></>}
       </div>}
-      {expanded && <div className={styles.sketchBottom}><div className={styles.sketchZoom}><button type="button" aria-label="Zoom out" disabled={zoomIndex === 0} onClick={() => setZoomIndex(zoomIndex - 1)}><ZoomOut size={15} /></button><span>{Math.round(ZOOMS[zoomIndex] * 100)}%</span><button type="button" aria-label="Zoom in" disabled={zoomIndex === ZOOMS.length - 1} onClick={() => setZoomIndex(zoomIndex + 1)}><ZoomIn size={15} /></button></div>
+      {expanded && <div className={styles.sketchBottom}><div className={styles.sketchZoom}><button type="button" aria-label="Zoom out" disabled={zoomIndex === 0} onClick={() => zoomSketch(zoomIndex - 1)}><ZoomOut size={15} /></button><span>{Math.round(ZOOMS[zoomIndex] * 100)}%</span><button type="button" aria-label="Zoom in" disabled={zoomIndex === ZOOMS.length - 1} onClick={() => zoomSketch(zoomIndex + 1)}><ZoomIn size={15} /></button></div>
         <span>{message || 'Tip: choose Brush, then adjust Smoothness for cleaner curves.'}</span></div>}
       {!expanded && <p>Use the larger editor for smooth strokes, shapes, colors and symmetry.</p>}
       <input ref={imageInputRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={event => { importImage(event.target.files?.[0]); event.target.value = ''; }} />

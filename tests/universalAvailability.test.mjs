@@ -5,6 +5,7 @@ import { readFile } from 'node:fs/promises';
 import vm from 'node:vm';
 import { Agent } from 'undici';
 import * as resolutionPolicy from '../src/lib/extractionResolution.mjs';
+import { sourceEditPatch } from '../src/lib/workspaceSource.mjs';
 import { RECRAFT_VECTORIZER } from '../src/lib/recraftVectorizer.mjs';
 import { SEPARATE_ART_TOOL } from '../src/lib/objectLayers/review.mjs';
 import * as availability from '../src/lib/universalAvailability.mjs';
@@ -45,6 +46,7 @@ async function harness(route, { traceType = 'universal', method = 'POST', owner 
   const source = (await readFile(new URL(`../src/app/api/${route}/route.js`,import.meta.url),'utf8'))
     .replace(/^import[\s\S]*?;\r?\n/gm,'').replace(/export /g,'');
   const context = vm.createContext({
+    sourceEditPatch,
     ...resolutionPolicy,
     RECRAFT_VECTORIZER,
     SEPARATE_ART_TOOL, pilotEnabled: false,
@@ -199,6 +201,7 @@ test('other project types retain upscale starts and normal crop writes',async()=
 test('other extraction and background-removal requests still reach their normal billing boundary',async()=>{
   for(const [route,body,traceType] of [['trace',{projectId,step:1},'mockup'],['remove-bg',{projectId},'bg_remover']]) {
     const h=await harness(route,{traceType});
+    if (traceType === 'bg_remover') h.project.generated_image_url = h.project.upscaled_image_url = null;
     const result=await h.run(body);
     assert.equal(result.response.status,403);
     assert.equal(h.calls.charges,1);

@@ -6,6 +6,7 @@ import WorkspaceHeader from "@/components/WorkspaceHeader";
 import GenerationLoading from "@/components/GenerationLoading";
 import TopUpModal from "@/components/TopUpModal";
 import BeforeAfterSlider from "@/app/components/BeforeAfterSlider";
+import { useImageZoom } from "@/lib/useImageZoom";
 import styles from "./remover.module.css";
 import { useState, useEffect, useCallback } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -33,11 +34,14 @@ export default function BgRemoverPage() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
-  const [zoom, setZoom] = useState(1);
   
   const [showTopUp, setShowTopUp] = useState(false);
   const [aspectRatio, setAspectRatio] = useState(1);
   const [compare, setCompare] = useState(true);
+  const { zoom, zoomBy, handlers, imageStyle } = useImageZoom({
+    source: project?.original_image_url, min: 0.5, max: 3, enabled: !isProcessing,
+    canPan: !compare || !project?.generated_image_url,
+  });
   const [activity, setActivity] = useState([]);
   useEffect(() => {
     if (!projectId) return;
@@ -187,18 +191,18 @@ export default function BgRemoverPage() {
     <div className={styles.toolbar}>
       <strong title={project.name}>{project.name || "Untitled image"}</strong>
       <div className={styles.zoomControls} role="group" aria-label="Canvas zoom">
-        <button type="button" aria-label="Zoom out" disabled={isProcessing || zoom <= .5} onClick={() => setZoom(value => Math.max(.5, value - .25))}><ZoomOut size={14} /></button>
+        <button type="button" aria-label="Zoom out" disabled={isProcessing || zoom <= .5} onClick={() => zoomBy(-.25)}><ZoomOut size={14} /></button>
         <span>{Math.round(zoom * 100)}%</span>
-        <button type="button" aria-label="Zoom in" disabled={isProcessing || zoom >= 3} onClick={() => setZoom(value => Math.min(3, value + .25))}><ZoomIn size={14} /></button>
-        <button type="button" aria-label="Fit image" onClick={() => setZoom(1)}><Maximize size={14} /></button>
+        <button type="button" aria-label="Zoom in" disabled={isProcessing || zoom >= 3} onClick={() => zoomBy(.25)}><ZoomIn size={14} /></button>
+        <button type="button" aria-label="Fit image" onClick={() => zoomBy('fit')}><Maximize size={14} /></button>
       </div>
     </div>
     <main className={styles.workspace}>
       <div className={styles.canvas} aria-busy={isProcessing}>
-        <div className={styles.imageFrame} style={{ width: `min(90%, ${Math.min(760, 640 * aspectRatio)}px)` }}>
+        <div {...handlers} className={styles.imageFrame} style={{ width: `min(90%, ${Math.min(760, 640 * aspectRatio)}px)` }}>
           <img className={styles.measureImage} src={project.original_image_url} alt="" aria-hidden="true" onLoad={event => setAspectRatio(event.currentTarget.naturalWidth / event.currentTarget.naturalHeight || 1)} />
-          {isCompleted && compare ? <BeforeAfterSlider title={project.name} rasterUrl={project.original_image_url} vectorUrl={project.generated_image_url} height="auto" aspectRatio={aspectRatio} objectFit="contain" zoom={zoom} originalLabel="Original" resultLabel="Background removed" canvasBackground={checkerboard} resultBackground={checkerboard} minimal /> :
-            <div className={styles.sourceFrame} style={{ aspectRatio, background: isCompleted ? checkerboard : undefined }}><img src={isCompleted ? project.generated_image_url : project.original_image_url} alt={isCompleted ? "Background removed" : "Original image"} draggable={false} style={{ transform: `scale(${zoom})` }} /></div>}
+          {isCompleted && compare ? <BeforeAfterSlider title={project.name} rasterUrl={project.original_image_url} vectorUrl={project.generated_image_url} height="auto" aspectRatio={aspectRatio} objectFit="contain" zoomStyle={imageStyle} originalLabel="Original" resultLabel="Background removed" canvasBackground={checkerboard} resultBackground={checkerboard} minimal /> :
+            <div className={styles.sourceFrame} style={{ aspectRatio, background: isCompleted ? checkerboard : undefined }}><img src={isCompleted ? project.generated_image_url : project.original_image_url} alt={isCompleted ? "Background removed" : "Original image"} draggable={false} style={imageStyle} /></div>}
         </div>
         {isProcessing && <div className={styles.loadingOverlay}>
             <GenerationLoading label="Removing the background" />
@@ -218,8 +222,8 @@ export default function BgRemoverPage() {
         <section className={styles.panelSection}>
           <h2>Actions</h2>
           {errorMsg && <p className={styles.error} role="alert">{errorMsg}</p>}
-          {!isCompleted ? <GenerateButton onClick={noCredits ? () => setShowTopUp(true) : handleRemoveBg} disabled={isProcessing} detail={!isProcessing && !noCredits ? <CreditAmount amount={CREDIT_COST.removeBg} /> : undefined}>
-            {isProcessing ? <Loader2 size={15} className="animate-spin" /> : <Scissors size={15} />}{isProcessing ? "Processing…" : noCredits ? "Buy More Credits" : "Remove Background"}
+          {!isCompleted ? <GenerateButton busy={isProcessing} icon={<Scissors size={15} />} onClick={noCredits ? () => setShowTopUp(true) : handleRemoveBg} disabled={isProcessing} detail={!isProcessing && !noCredits ? <CreditAmount amount={CREDIT_COST.removeBg} /> : undefined}>
+            {noCredits ? "Buy More Credits" : "Remove Background"}
           </GenerateButton> : <button type="button" className={styles.compareButton} aria-pressed={compare} onClick={() => setCompare(value => !value)}><Monitor size={14} />{compare ? "View transparent result" : "Before / After Compare"}</button>}
           <p className={styles.status}>{isProcessing ? "Processing your image…" : isCompleted ? (compare ? "Drag the divider to inspect the edges." : "Checkerboard areas are transparent.") : "Remove the background while keeping your subject."}</p>
         </section>

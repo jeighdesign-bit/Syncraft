@@ -147,7 +147,7 @@ test('a blocked generation exits before billing or calling the provider',async()
   await limits.enforceRateLimit(req('upscale','two'));
   const post=vm.runInNewContext(code+'\nPOST',{...limits,NextResponse:Response,console,
     authenticateRequest:async()=>({user:{id:'acct'}}),PROJECT_ACCESS:{EDIT:'edit'},
-    getProjectAccess:async()=>({project:{id:'three',user_id:'acct',original_image_url:'https://storage.invalid/input'}}),
+    getProjectAccess:async()=>({project:{id:'three',user_id:'acct',trace_type:'bg_remover',original_image_url:'https://storage.invalid/input'}}),
     universalUnavailableResponse:()=>null,isOwnedStorageUrl:()=>true,validateUrlForSSRF:async()=>true,getAllowedStorageHosts:()=>[],
     scopedProjectOperation:()=>null,CREDIT_COST:{removeBg:2},chargeCreditsVerified:async()=>{charges++},
     fal:{subscribe:async()=>{submissions++}}});

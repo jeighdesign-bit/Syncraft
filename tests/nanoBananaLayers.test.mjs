@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import { artworkResponse } from '../src/lib/objectLayers/artworkResponse.mjs';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 import sharp from 'sharp';
-import { generateNanoBananaLayers, NANO_BANANA_LAYER_MODEL, NANO_BANANA_REFERENCE_MAX_BYTES, nativeArtworkParts, prepareNanoBananaReference } from '../src/lib/objectLayers/nanoBananaLayers.mjs';
+import { generateNanoBananaLayers, LEGACY_FAL_LAYER_MODEL, NANO_BANANA_LAYER_MODEL, NANO_BANANA_REFERENCE_MAX_BYTES, nativeArtworkParts, prepareNanoBananaReference } from '../src/lib/objectLayers/nanoBananaLayers.mjs';
 import { BACKGROUND_DESIGN, layerError, needsRecoveredDesignUpgrade, rasterChoices, SEPARATE_ART_TOOL } from '../src/lib/objectLayers/review.mjs';
 import { normalizeSource, readRaster } from '../src/lib/objectLayers/raster.mjs';
 import { openJobStore } from '../src/lib/objectLayers/store.mjs';
@@ -16,7 +15,7 @@ const route = (await readFile(new URL('../src/app/api/object-layers/route.js', i
 test('the project workspace reports the configured Separate Art credit cost', async () => {
   const source = (await readFile(new URL('../src/app/api/workspace-project/route.js', import.meta.url), 'utf8'))
     .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
-  for (const [provider, cost] of [['vela', 0], ['nano-banana', 24]]) {
+  for (const [provider, cost] of [['vela', 0], ['nano-banana', 16]]) {
     const getProject = vm.runInNewContext(source + '\nGET', {
       URL, NextResponse: Response, pilotEnabled: true,
       getSeparateArtSettings: () => getSeparateArtSettings(provider),
@@ -60,8 +59,7 @@ test('a Workspace upload opens directly in Separate Art and reopens its saved dr
   assert.equal(project.user_id, user.id);
 
   const handlers = vm.runInNewContext(route + '\n({ GET, POST })', {
-    artworkResponse,
-    sharp, Response, layerError, rasterChoices, normalizeSource, NANO_BANANA_LAYER_MODEL,
+    sharp, Response, layerError, rasterChoices, normalizeSource, LEGACY_FAL_LAYER_MODEL, NANO_BANANA_LAYER_MODEL,
     getSeparateArtSettings: () => getSeparateArtSettings('nano-banana'),
     process: { env: {} }, projectExpiresAt: () => new Date(Date.now() + 60000),
     objectProject: request => ({ project, user, params: new URL(request.url).searchParams }),
@@ -75,7 +73,7 @@ test('a Workspace upload opens directly in Separate Art and reopens its saved dr
   const initial = await open();
   assert.equal(initial.standalone, true);
   assert.equal(initial.separationVelaPro, true);
-  assert.equal(initial.separationCreditCost, 24);
+  assert.equal(initial.separationCreditCost, 16);
   assert.deepEqual(initial.sources.map(({ key }) => key), ['original']);
   assert.deepEqual(initial.jobs, []);
   const result = await handlers.POST(new Request(url + '&action=prepare&layout=original&source=original', { method: 'POST' }));
@@ -86,7 +84,7 @@ test('a Workspace upload opens directly in Separate Art and reopens its saved dr
   assert.equal((await open()).jobs[0].id, draft.id);
 });
 
-test('Separate Art checks credit balance, charges once after validation, and resumes downloads and billing', async t => {
+test('Separate Art checks credit balance, charges once after validation, and resumes billing without a second Gemini call', async t => {
   const store = openJobStore(':memory:');
   t.after(() => store.close());
   const source = await png('<rect width="200" height="320" fill="#152777"/>', 200, 320);
@@ -103,35 +101,21 @@ test('Separate Art checks credit balance, charges once after validation, and res
     { name: 'Base', id: 0, group: '', width: 200, height: 320, left: 0, top: 0, image: source, originalLayout: true },
   ]);
   const pending = [];
-  let submissions = 0, downloads = 0, outage = true;
-  let credits = 12, billingCalls = 0, actualDebits = 0;
+  let submissions = 0;
+  let credits = 15, billingCalls = 0, actualDebits = 0;
   const paid = new Map();
-  const fal = {
-    storage: { upload: async file => {
-      assert.deepEqual(Buffer.from(await file.arrayBuffer()), source);
-      return 'https://v3.fal.media/example/source.png';
-    } },
-    queue: {
-      status: async (model, { requestId }) => {
-        assert.equal(model, NANO_BANANA_LAYER_MODEL);
-        assert.equal(requestId, 'fal-test-request');
-        return { status: 'COMPLETED' };
-      },
-      result: async () => ({ data: { layers: images.map((_, index) => ({ url: String(index) })) } }),
-    },
-  };
+  const env = { FAL_KEY: 'legacy-only' };
   const handlers = vm.runInNewContext(route + '\n({ GET, POST })', {
-    artworkResponse,
-    sharp, Response, layerError, rasterChoices, NANO_BANANA_LAYER_MODEL,
+    sharp, Response, layerError, rasterChoices, LEGACY_FAL_LAYER_MODEL, NANO_BANANA_LAYER_MODEL,
     getSeparateArtSettings: () => getSeparateArtSettings('nano-banana'),
-    process: { env: { FAL_KEY: 'mock-key' } }, projectExpiresAt: () => new Date(expires),
+    process: { env }, projectExpiresAt: () => new Date(expires),
     objectProject: request => ({ project, user: { id: 'designer' }, params: new URL(request.url).searchParams }),
     jobStore: () => store, enforceRateLimit: () => ({ success: true }),
     after: task => pending.push(task), errorResponse: error => { throw error; },
     adminSupabase: { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { credits } }) }) }) }) },
     chargeCreditsVerified: async ({ amount, idempotencyKey, userId, projectId }) => {
       billingCalls++;
-      assert.equal(amount, 24);
+      assert.equal(amount, 16);
       assert.equal(userId, 'designer');
       assert.equal(projectId, project.id);
       if (!paid.has(idempotencyKey)) {
@@ -144,21 +128,27 @@ test('Separate Art checks credit balance, charges once after validation, and res
       return paid.get(idempotencyKey);
     },
     markCreditTransaction: async input => assert.deepEqual({ ...input }, { transactionId: 'charge-1', status: 'succeeded' }),
-    generateNanoBananaLayers: options => generateNanoBananaLayers({ ...options, fal,
+    generateNanoBananaLayers: options => generateNanoBananaLayers({ ...options,
       fetchImpl: async (url, init) => {
         submissions++;
-        assert.equal(url, 'https://queue.fal.run/' + NANO_BANANA_LAYER_MODEL);
+        assert.equal(url, 'https://generativelanguage.googleapis.com/v1beta/interactions');
         assert.equal(init.method, 'POST');
-        const { resolution, num_layers, prompt } = JSON.parse(init.body);
-        assert.equal(resolution, '1K');
-        assert.equal(num_layers, 6);
-        assert.match(prompt, /Use only the supplied artwork/);
-        return Response.json({ request_id: 'fal-test-request' });
-      },
-      fetchLayer: async ({ url }) => {
-        downloads++;
-        if (outage) throw new Error('temporary download outage');
-        return images[Number(url)];
+        assert.equal(init.headers['x-goog-api-key'], 'google-test-key');
+        assert.equal(init.headers['Api-Revision'], '2026-05-20');
+        const body = JSON.parse(init.body);
+        assert.equal(body.model, 'gemini-nano-banana-3');
+        assert.equal(body.store, false);
+        assert.deepEqual(body.response_format, { type: 'image', image_size: '1K', mime_type: 'image/png' });
+        assert.equal(body.generation_config.thinking_level, 'medium');
+        assert.deepEqual(Buffer.from(body.input[0].data, 'base64'), source);
+        assert.match(body.input[1].text, /6 full-canvas/);
+        const image = buffer => ({ type: 'image', mime_type: 'image/png', data: buffer.toString('base64') });
+        return Response.json({ status: 'completed', steps: [
+          { type: 'thought', content: [image(source)] },
+          { type: 'model_output', content: [image(images[3]), { type: 'text', text: 'Base' }] },
+          { type: 'model_output', content: images.slice(0, 3).map(image) },
+        ], usage: { total_input_tokens: 501, total_output_tokens: 4480, total_thought_tokens: 50,
+          output_tokens_by_modality: [{ modality: 'image', tokens: 4480 }], extra: 'ignored' } });
       },
     }),
   });
@@ -169,28 +159,23 @@ test('Separate Art checks credit balance, charges once after validation, and res
   assert.notEqual(draft.id, old.id);
   assert.equal(draft.model, NANO_BANANA_LAYER_MODEL);
   const separate = () => call('POST', { action: 'separate', job: draft.id });
+  await assert.rejects(separate(), /Gemini API key/);
+  env.GEMINI_API_KEY = 'google-test-key';
   assert.equal((await separate()).code, 'INSUFFICIENT_CREDITS');
   assert.equal(pending.length, 0);
   assert.equal(submissions, 0);
-  credits = 48;
+  credits = 16;
   await Promise.all([separate(), separate()]);
   assert.equal(pending.length, 1);
   await pending.shift()();
-  assert.equal(store.get(project.id, draft.id).state, 'failed');
-  assert.equal(billingCalls, 0);
-
-  outage = false;
-  await separate();
-  await pending.shift()();
   assert.equal(store.get(project.id, draft.id).awaitingPayment, true);
   assert.throws(() => store.assets(project.id, draft.id), /Finish separating/);
-  const downloadedCount = downloads;
+  delete env.GEMINI_API_KEY;
   await separate();
   await pending.shift()();
   const { job, parts } = store.assets(project.id, draft.id);
   assert.equal(submissions, 1);
-  assert.equal(downloads, downloadedCount);
-  assert.equal(credits, 24);
+  assert.equal(credits, 0);
   assert.equal(actualDebits, 1);
   assert.equal(billingCalls, 2);
   await separate();
@@ -204,10 +189,13 @@ test('Separate Art checks credit balance, charges once after validation, and res
   assert.deepEqual(parts.map(part => [part.left, part.top]), [[0, 0], [0, 0], [0, 0], [0, 0]]);
   assert.equal(store.get(project.id, old.id).state, 'ready');
   assert.equal((await call('GET', {})).jobs.length, 2);
-  assert.equal((await call('GET', {})).separationCreditCost, 24);
+  assert.equal((await call('GET', {})).separationCreditCost, 16);
   const [entry] = await call('GET', { job: draft.id, view: 'generation-log' });
   assert.equal(entry.response.status, 'layers_received');
-  assert.equal(entry.request.resumedRequest, 'fal-test-request');
+  assert.equal(entry.request.provider, 'google');
+  assert.deepEqual(entry.response.usage, { total_input_tokens: 501, total_output_tokens: 4480, total_thought_tokens: 50, image_output_tokens: 4480 });
+  assert.ok(!JSON.stringify(entry).includes(source.toString('base64')));
+  assert.ok(!JSON.stringify(entry).includes('google-test-key'));
   assert.ok(!entry.hasSheet);
 });
 
@@ -237,23 +225,86 @@ test('compresses an oversized HD reference before uploading and records a useful
   const job = store.prepare(projectId, 'Upscaled artwork', source, width, height, Date.now() + 60_000, NANO_BANANA_LAYER_MODEL);
   const token = store.claim(projectId, job.id);
   await assert.rejects(generateNanoBananaLayers({ projectId, job, store, token, apiKey: 'mock-key',
-    fal: {
-      storage: { upload: async file => {
-        assert.equal(file.type, 'image/webp');
-        assert.deepEqual(Buffer.from(await file.arrayBuffer()), reference.image);
-        return 'https://v3.fal.media/example/reference.webp';
-      } },
-      queue: {
-        status: async () => ({ status: 'COMPLETED' }),
-        result: async () => { throw Object.assign(new Error(''), { status: 422,
-          body: { detail: 'File size exceeds the maximum allowed size of 20971520 bytes.' } }); },
-      },
+    fetchImpl: async (_, init) => {
+      const [image] = JSON.parse(init.body).input;
+      assert.equal(image.mime_type, 'image/webp');
+      assert.deepEqual(Buffer.from(image.data, 'base64'), reference.image);
+      return Response.json({ error: { message: 'sensitive provider details' } }, { status: 429 });
     },
-    fetchImpl: async () => Response.json({ request_id: 'test-size-error' }),
-  }), /exceeded 20 MiB/);
+  }), /usage limit/);
   const [entry] = store.generationLog(projectId, job.id);
-  assert.equal(entry.response.httpStatus, 422);
+  assert.equal(entry.response.httpStatus, 429);
+  assert.ok(!JSON.stringify(entry).includes('sensitive provider details'));
   assert.equal(entry.request.inputs[0].bytes, reference.image.length);
   assert.equal(store.hasStagedNativeLayers(projectId, job.id), false);
   assert.deepEqual(store.source(projectId, job.id), source);
+});
+
+test('incomplete Gemini output cannot be staged or silently resubmitted', async t => {
+  const store = openJobStore(':memory:');
+  t.after(() => store.close());
+  const projectId = 'incomplete';
+  const source = await png('<rect width="100" height="160" fill="#123"/>');
+  const job = store.prepare(projectId, 'Art', source, 100, 160, Date.now() + 60_000, NANO_BANANA_LAYER_MODEL);
+  const token = store.claim(projectId, job.id);
+  let calls = 0;
+  await assert.rejects(generateNanoBananaLayers({ store, projectId, job, token, apiKey: 'test',
+    fetchImpl: async () => {
+      calls++;
+      return Response.json({ status: 'completed', steps: [{ type: 'model_output', content: [
+        { type: 'image', mime_type: 'image/png', data: source.toString('base64') },
+      ] }] });
+    },
+  }), /incomplete set/);
+  assert.equal(calls, 1);
+  assert.equal(store.hasStagedNativeLayers(projectId, job.id), false);
+  assert.equal(store.generationLog(projectId, job.id)[0].response.status, 'provider_error');
+});
+
+test('an already submitted fal job resumes by ID and preserves its ledger key', async t => {
+  const store = openJobStore(':memory:');
+  t.after(() => store.close());
+  const images = await Promise.all([
+    png('<rect width="100" height="160" fill="#123"/>'),
+    png('<circle cx="35" cy="45" r="15" fill="#fff"/>'),
+    png('<circle cx="70" cy="90" r="18" fill="#fca"/>'),
+  ]);
+  const project = { id: 'pending-fal' };
+  const expires = Date.now() + 60_000;
+  const draft = store.prepare(project.id, 'Art', images[0], 100, 160, expires, LEGACY_FAL_LAYER_MODEL);
+  const token = store.claim(project.id, draft.id);
+  store.beginGeneration(project.id, draft.id, token, { provider: 'fal', model: draft.model, inputs: [] });
+  store.finishGeneration(draft.id, token, { status: 'provider_pending', requestId: 'existing-fal-id' });
+  store.fail(project.id, draft.id, token, 'Failed to download');
+  const pending = [];
+  const bills = [];
+  const post = vm.runInNewContext(route + '\nPOST', {
+    sharp, Response, layerError, rasterChoices, LEGACY_FAL_LAYER_MODEL, NANO_BANANA_LAYER_MODEL,
+    getSeparateArtSettings: () => getSeparateArtSettings('nano-banana'),
+    process: { env: { FAL_KEY: 'old-key' } }, projectExpiresAt: () => new Date(expires),
+    objectProject: request => ({ project, user: { id: 'designer' }, params: new URL(request.url).searchParams }),
+    enforceRateLimit: () => ({ success: true }),
+    jobStore: () => store, after: task => pending.push(task), errorResponse: error => { throw error; },
+    chargeCreditsVerified: async bill => { bills.push(bill); return { transactionId: 'existing' }; },
+    markCreditTransaction: async () => {},
+    generateNanoBananaLayers: options => generateNanoBananaLayers({ ...options,
+      fetchImpl: async () => assert.fail('No new submission expected'),
+      fal: { queue: {
+        status: async (model, { requestId }) => {
+          assert.equal(model, LEGACY_FAL_LAYER_MODEL);
+          assert.equal(requestId, 'existing-fal-id');
+          return { status: 'COMPLETED' };
+        },
+        result: async () => ({ data: { layers: images.map((_, i) => ({ url: String(i) })) } }),
+      } },
+      fetchLayer: async layer => images[Number(layer.url)],
+    }),
+  });
+  await post(new Request('http://localhost/api/object-layers?action=separate&job=' + draft.id, { method: 'POST' }));
+  await pending.shift()();
+  assert.equal(store.get(project.id, draft.id).state, 'ready');
+  assert.equal(bills.length, 1);
+  assert.equal(bills[0].amount, 16);
+  assert.equal(bills[0].idempotencyKey, 'separate-art:' + draft.id);
+  assert.equal(bills[0].metadata.model, LEGACY_FAL_LAYER_MODEL);
 });

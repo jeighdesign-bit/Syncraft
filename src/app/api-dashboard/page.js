@@ -1,6 +1,7 @@
 "use client";
 
 import CreditAmount from '@/components/CreditAmount';
+import WorkspaceWordmark from '../components/WorkspaceWordmark';
 import { useEffect, useState } from "react";
 import { createClient } from "@/utils/supabase/client";
 import { useRouter } from "next/navigation";
@@ -81,7 +82,7 @@ export default function ApiDashboardPage() {
   if (loading) {
     return (
       <main className={styles.loadingScreen}>
-        <img src="/logo.svg" alt="Syncraft" />
+        <WorkspaceWordmark />
         <span className={styles.loadingLine} />
         <p>Preparing your developer workspace</p>
       </main>
@@ -92,7 +93,7 @@ export default function ApiDashboardPage() {
     <div className={styles.pageShell}>
       <header className={styles.siteHeader}>
         <div className={styles.headerInner}>
-          <Link href="/" className={styles.brand} aria-label="Syncraft home"><img src="/logo.svg" alt="Syncraft" /></Link>
+          <Link href="/" className={styles.brand} aria-label="Syncraft home"><WorkspaceWordmark /></Link>
           <nav className={styles.headerActions} aria-label="API dashboard navigation">
             <Link href="/docs/api" className={styles.navLink}><BookOpen size={16} aria-hidden="true" /><span>Documentation</span></Link>
             <button type="button" onClick={handleSignOut} className={styles.signOutButton}><LogOut size={16} aria-hidden="true" /><span>Sign out</span></button>

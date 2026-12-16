@@ -1,269 +1,190 @@
 "use client";
 
-import { memo, useState, useRef, useCallback, useEffect } from "react";
-import { Eraser, X, Save } from "lucide-react";
-import { uploadImageToStorage } from "@/utils/uploadClient";
+import { useEffect, useRef, useState } from "react";
+import { Eraser, Loader2, Undo2, X } from "lucide-react";
+import { fetchWithAuthRetry, uploadImageToStorage } from "@/utils/uploadClient";
+import styles from "./CropModal.module.css";
+import brush from "./EraseModal.module.css";
 
-/**
- * EraseModal — Isolated canvas drawing modal.
- * Only mounted when `show` is true.
- */
-const EraseModal = memo(function EraseModal({
-  show,
-  project,
-  supabase,
-  onClose,
-  onEraseApplied,
-  onLoginRequired,
-}) {
+// Store strokes in source pixels so undo works after resizing, without keeping
+// an entire full-resolution canvas snapshot for every brush stroke.
+function paint(ctx, width, point, last) {
+  ctx.beginPath();
+  if (last) {
+    ctx.lineWidth = width;
+    ctx.moveTo(last.x, last.y);
+    ctx.lineTo(point.x, point.y);
+    ctx.stroke();
+  } else {
+    ctx.arc(point.x, point.y, width / 2, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+}
+
+function EraserEditor({ project, supabase, onClose, onEraseApplied, onLoginRequired }) {
+  const source = project.original_image_url;
+  const dialog = useRef(null);
+  const canvas = useRef(null);
+  const original = useRef(null);
+  const strokes = useRef([]);
+  const pointer = useRef(null);
   const [brushSize, setBrushSize] = useState(20);
-  const [isSaving, setIsSaving] = useState(false);
-  const [errorMsg, setErrorMsg] = useState("");
-  
-  const canvasRef = useRef(null);
-  const containerRef = useRef(null);
-  const isDrawing = useRef(false);
-  const ctxRef = useRef(null);
+  const [ready, setReady] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
 
-  // Initialize canvas with image
   useEffect(() => {
-    if (!show || !project?.original_image_url || !canvasRef.current || !containerRef.current) return;
-    
-    const canvas = canvasRef.current;
-    const ctx = canvas.getContext("2d");
-    const img = new Image();
-    
-    img.crossOrigin = "anonymous";
-    img.src = `/api/proxy?url=${encodeURIComponent(project.original_image_url)}`;
-    
-    img.onload = () => {
-      // Set internal canvas resolution to image resolution for perfect quality
-      canvas.width = img.width;
-      canvas.height = img.height;
-      
-      // Draw original image
-      ctx.drawImage(img, 0, 0);
-      
-      // Setup drawing context
+    const panel = dialog.current;
+    panel.showModal();
+    const image = new Image();
+    image.onload = () => {
+      const surface = canvas.current;
+      const ctx = surface.getContext("2d");
+      if (!ctx || !image.naturalWidth || !image.naturalHeight) {
+        setError("Could not open the image for editing.");
+        return;
+      }
+      surface.width = image.naturalWidth;
+      surface.height = image.naturalHeight;
+      ctx.drawImage(image, 0, 0);
       ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      ctx.strokeStyle = "#FFFFFF"; // Erase to pure white
-      ctxRef.current = ctx;
+      ctx.strokeStyle = ctx.fillStyle = "#fff";
+      original.current = image;
+      setReady(true);
     };
-    
-    img.onerror = () => {
-      setErrorMsg("Failed to load image for erasing.");
+    image.onerror = () => setError("Could not load the image. Close and reopen Erase Noise to retry.");
+    image.src = `/api/proxy?url=${encodeURIComponent(source)}`;
+    return () => {
+      image.onload = image.onerror = null;
+      panel.close();
     };
-  }, [show, project?.original_image_url]);
+  }, [source]);
 
-  // Drawing event handlers
-  const getCoordinates = (e) => {
-    const canvas = canvasRef.current;
-    if (!canvas) return { x: 0, y: 0 };
-    
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-    
-    let clientX, clientY;
-    
-    if (e.touches && e.touches.length > 0) {
-      clientX = e.touches[0].clientX;
-      clientY = e.touches[0].clientY;
-    } else {
-      clientX = e.clientX;
-      clientY = e.clientY;
-    }
-    
-    return {
-      x: (clientX - rect.left) * scaleX,
-      y: (clientY - rect.top) * scaleY
+  function draw(event) {
+    if (saving || !ready || event.pointerId !== pointer.current) return;
+    const surface = canvas.current;
+    const rect = surface.getBoundingClientRect();
+    const stroke = strokes.current.at(-1);
+    const point = {
+      x: (event.clientX - rect.left) * surface.width / rect.width,
+      y: (event.clientY - rect.top) * surface.height / rect.height,
     };
-  };
+    paint(surface.getContext("2d"), stroke.width, point, stroke.points.at(-1));
+    stroke.points.push(point);
+  }
 
-  const startDrawing = (e) => {
-    isDrawing.current = true;
-    const { x, y } = getCoordinates(e);
-    if (ctxRef.current) {
-      ctxRef.current.beginPath();
-      ctxRef.current.moveTo(x, y);
-      ctxRef.current.lineWidth = brushSize * (canvasRef.current.width / canvasRef.current.getBoundingClientRect().width);
+  function startStroke(event) {
+    if (!ready || saving || pointer.current !== null || event.button !== 0) return;
+    const surface = canvas.current;
+    surface.setPointerCapture(event.pointerId);
+    pointer.current = event.pointerId;
+    strokes.current.push({ width: brushSize * surface.width / surface.getBoundingClientRect().width, points: [] });
+    draw(event);
+    setDirty(true);
+    setError("");
+  }
+
+  function stopStroke(event) {
+    if (pointer.current === event.pointerId) pointer.current = null;
+  }
+
+  function undo() {
+    if (!dirty || saving || pointer.current !== null) return;
+    strokes.current.pop();
+    const surface = canvas.current;
+    const ctx = surface.getContext("2d");
+    ctx.clearRect(0, 0, surface.width, surface.height);
+    ctx.drawImage(original.current, 0, 0);
+    for (const { width, points } of strokes.current) {
+      points.forEach((point, i) => paint(ctx, width, point, points[i - 1]));
     }
-  };
+    setDirty(strokes.current.length > 0);
+    setError("");
+  }
 
-  const draw = (e) => {
-    if (!isDrawing.current || !ctxRef.current) return;
-    e.preventDefault(); // Prevent scrolling on touch
-    
-    const { x, y } = getCoordinates(e);
-    ctxRef.current.lineTo(x, y);
-    ctxRef.current.stroke();
-  };
-
-  const stopDrawing = () => {
-    if (isDrawing.current && ctxRef.current) {
-      ctxRef.current.closePath();
-      isDrawing.current = false;
-    }
-  };
-
-  const handleApply = useCallback(async () => {
-    if (!canvasRef.current) return;
-
-    setIsSaving(true);
-    setErrorMsg("");
-
+  async function apply() {
+    if (!ready || !dirty || saving || pointer.current !== null) return;
+    setSaving(true);
+    setError("");
     try {
-      const blob = await new Promise(resolve => canvasRef.current.toBlob(resolve, "image/jpeg", 0.95));
-
-      const sessionRes = await supabase.auth.getSession();
-      const token = sessionRes.data.session?.access_token;
+      const blob = await new Promise(resolve => canvas.current.toBlob(resolve, "image/jpeg", 0.95));
+      if (!blob) throw new Error("Could not save the image. Please try again.");
+      const { data } = await supabase.auth.getSession();
+      const token = data.session?.access_token;
       if (!token) {
-        setIsSaving(false);
         onLoginRequired?.();
         return;
       }
-
-      // 1. Upload the erased image
-      const erasedImageUrl = await uploadImageToStorage(blob, {
-        token,
-        fileName: `erased_${Date.now()}.jpg`,
-        contentType: "image/jpeg",
+      const url = await uploadImageToStorage(blob, {
+        token, fileName: `erased_${Date.now()}.jpg`, contentType: "image/jpeg",
       });
-
-      // 2. Update original_image_url
-      const res = await fetch("/api/crop", {
+      const { response } = await fetchWithAuthRetry("/api/crop", {
         method: "POST",
-        headers: { 
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}` // Required: route now verifies auth
-        },
-        body: JSON.stringify({ projectId: project.id, croppedImageUrl: erasedImageUrl }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
-
-      onEraseApplied?.(erasedImageUrl);
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectId: project.id, operation: "erase", sourceUrl: source, croppedImageUrl: url }),
+      }, token);
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error || "Could not save your changes.");
+      onEraseApplied(url);
       onClose();
     } catch (err) {
-      setErrorMsg(err.message);
-      onEraseApplied?.(null, err.message);
+      setError(err.message || "Could not save your changes. Please try again.");
     } finally {
-      setIsSaving(false);
+      setSaving(false);
     }
-  }, [project, supabase, onClose, onEraseApplied, onLoginRequired]);
+  }
 
-  if (!show || !project) return null;
+  const size = brushSize;
+  const cursor = `url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><circle cx="${size/2}" cy="${size/2}" r="${size/2-1}" fill="white" fill-opacity=".55" stroke="black"/></svg>') ${Math.floor(size/2)} ${Math.floor(size/2)}, crosshair`;
 
   return (
-    <div className="modal-overlay">
-      <div className="modal-content" style={{ maxWidth: "1000px", width: "95%", maxHeight: "90vh", display: "flex", flexDirection: "column" }}>
-        
-        {/* Header */}
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "15px" }}>
-          <h3 style={{ margin: 0, display: "flex", alignItems: "center", gap: "8px" }}>
-            <Eraser size={18} />
-            Manual Eraser Tool
-          </h3>
-          <button aria-label="Close eraser" onClick={onClose} style={{ background: "transparent", border: "none", color: "#888", cursor: "pointer", padding: "4px", minWidth: "44px", minHeight: "44px", flexShrink: 0 }}>
-            <X size={20} />
+    <dialog ref={dialog} className={styles.dialog} aria-labelledby="erase-title" aria-describedby="erase-hint"
+      onCancel={event => { event.preventDefault(); if (!saving) onClose(); }}
+      onKeyDown={event => {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && !event.shiftKey) {
+          event.preventDefault();
+          event.stopPropagation();
+          undo();
+        }
+      }}>
+      <header className={styles.header}>
+        <h2 id="erase-title"><Eraser size={20} aria-hidden="true" />Erase Noise</h2>
+        <button type="button" disabled={!dirty || saving} onClick={undo} title="Undo last stroke (Ctrl or ⌘ + Z)">
+          <Undo2 size={16} aria-hidden="true" /> Undo
+        </button>
+        <button type="button" className={styles.close} aria-label="Close eraser" disabled={saving} onClick={onClose}>
+          <X size={20} aria-hidden="true" />
+        </button>
+      </header>
+      <div className={styles.stage}>
+        {!ready && !error && <span role="status" className={styles.loading}>Loading image…</span>}
+        <canvas ref={canvas} className={brush.canvas} hidden={!ready} aria-label="Paint over noise"
+          style={{ cursor: saving ? "wait" : cursor }}
+          onPointerDown={startStroke} onPointerMove={draw} onPointerUp={stopStroke}
+          onPointerCancel={stopStroke} onLostPointerCapture={stopStroke} />
+      </div>
+      <p id="erase-hint" className={brush.hint}>Paint over unwanted details in white. Your crop stays the same.</p>
+      {error && <p className={styles.error} role="alert">{error}</p>}
+      <footer className={styles.footer}>
+        <label className={`${styles.selection} ${brush.control}`}>
+          Brush size
+          <input type="range" min="5" max="100" value={brushSize} disabled={saving}
+            onChange={event => setBrushSize(Number(event.target.value))} />
+          <span>{brushSize} px</span>
+        </label>
+        <div className={styles.actions}>
+          <button type="button" className={styles.skip} onClick={onClose} disabled={saving}>Cancel</button>
+          <button type="button" className={styles.apply} onClick={apply} disabled={!ready || !dirty || saving}>
+            {saving ? <><Loader2 className={styles.spinner} size={16} aria-hidden="true" /> Saving…</> : "Apply & Save"}
           </button>
         </div>
-
-        <div className="workspace-editor-columns" style={{ display: "flex", gap: "20px", flex: 1, minHeight: 0, flexDirection: "row" }}>
-          
-          {/* Left Column: Canvas Area */}
-          <div 
-            ref={containerRef}
-            style={{ 
-              flex: "1 1 70%", 
-              overflow: "auto", 
-              backgroundColor: "#0f0f0f", 
-              border: "1px solid #2a2a2a", 
-              borderRadius: "8px", 
-              display: "flex", 
-              justifyContent: "center", 
-              alignItems: "center",
-              padding: "20px", 
-              minHeight: "500px",
-              cursor: `url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="${brushSize}" height="${brushSize}" viewBox="0 0 ${brushSize} ${brushSize}"><circle cx="${brushSize/2}" cy="${brushSize/2}" r="${brushSize/2-1}" fill="rgba(255,255,255,0.5)" stroke="black" stroke-width="1"/></svg>') ${brushSize/2} ${brushSize/2}, crosshair`
-            }}
-          >
-            <canvas
-              ref={canvasRef}
-              onMouseDown={startDrawing}
-              onMouseMove={draw}
-              onMouseUp={stopDrawing}
-              onMouseOut={stopDrawing}
-              onTouchStart={startDrawing}
-              onTouchMove={draw}
-              onTouchEnd={stopDrawing}
-              style={{
-                maxWidth: "100%",
-                maxHeight: "70vh",
-                objectFit: "contain",
-                touchAction: "none" // Prevent touch scrolling while drawing
-              }}
-            />
-          </div>
-
-          {/* Right Column: Controls */}
-          <div style={{ flex: "0 0 280px", backgroundColor: "#0a0a0a", border: "1px solid #1f1f1f", borderRadius: "8px", padding: "24px 20px", display: "flex", flexDirection: "column", gap: "24px" }}>
-            
-            <div>
-              <h4 style={{ margin: "0 0 6px", color: "#fff", fontSize: "14px", fontWeight: "600" }}>Eraser Options</h4>
-              <p style={{ fontSize: "12px", color: "#666", margin: 0, lineHeight: 1.5 }}>
-                Paint over texts, noise, or unwanted parts. They will turn white and be ignored by the AI.
-              </p>
-            </div>
-
-            <div className="form-group">
-              <label style={{ fontSize: "12px", color: "#ccc", display: "flex", justifyContent: "space-between", marginBottom: "8px" }}>
-                <span>Brush Size</span>
-                <span style={{ color: "#fff" }}>{brushSize}px</span>
-              </label>
-              <input 
-                type="range" 
-                min="5" 
-                max="100" 
-                value={brushSize} 
-                onChange={(e) => setBrushSize(parseInt(e.target.value))}
-                style={{ width: "100%", cursor: "pointer", accentColor: "#fff" }}
-              />
-            </div>
-
-            {errorMsg && (
-              <div style={{ background: "rgba(255, 68, 68, 0.1)", border: "1px solid rgba(255, 68, 68, 0.3)", color: "#ff8888", padding: "10px", borderRadius: "6px", fontSize: "12px" }}>
-                {errorMsg}
-              </div>
-            )}
-
-            <div style={{ marginTop: "auto", display: "flex", gap: "12px", flexDirection: "column" }}>
-              <button 
-                className="btn-primary" 
-                onClick={handleApply} 
-                disabled={isSaving}
-                style={{ background: "#fff", color: "#000", fontWeight: "bold", padding: "12px", borderRadius: "8px", display: "flex", justifyContent: "center", alignItems: "center", gap: "8px", border: "none", cursor: "pointer", transition: "background 0.2s" }}
-                onMouseOver={e => { if (!isSaving) e.currentTarget.style.background = "#e5e5e5"; }}
-                onMouseOut={e => { if (!isSaving) e.currentTarget.style.background = "#fff"; }}
-              >
-                {isSaving ? "Saving..." : <><Save size={16} /> Apply & Save</>}
-              </button>
-              <button 
-                className="btn-primary" 
-                onClick={onClose} 
-                disabled={isSaving}
-                style={{ background: "#222", color: "#ccc", padding: "12px", borderRadius: "8px" }}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-
-        </div>
-      </div>
-    </div>
+      </footer>
+    </dialog>
   );
-});
+}
 
-export default EraseModal;
+export default function EraseModal({ show, project, ...props }) {
+  if (!show || !project?.original_image_url) return null;
+  return <EraserEditor key={`${project.id}:${project.original_image_url}`} project={project} {...props} />;
+}

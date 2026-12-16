@@ -93,6 +93,52 @@ test('Universal new-project card is disabled while garment selection still works
   assert.deepEqual(traceTypes, ['mockup_erase']);
 });
 
+test('tool picker shows the selected file and prices and preserves the background removal shortcut', async () => {
+  const h = await component('NewProjectModal', { expand: true, context: { UNIVERSAL_AVAILABLE: true } });
+  const calls = [];
+  const name = 'Tidal championship jersey mockup with a long filename.webp';
+  const nodes = elements(h.render({
+    show: true, selectedImage: { name }, traceType: 'mockup_erase',
+    onSelectBgRemover: () => calls.push('remove'), onClose: () => calls.push('close'),
+  }));
+  assert.ok(nodes.some(node => node.props?.title === name));
+  const choices = nodes.filter(node => node.type === 'button' && node.props.className === 'categoryCard');
+  assert.deepEqual(choices.map(node => node.props['aria-label']), [
+    `Garment Extraction, ${CREDIT_COST.trace} credits`,
+    `Universal Extraction, ${CREDIT_COST.universal} credits`,
+    `Logo Extraction, ${CREDIT_COST.trace} credits`,
+    `Background Remover, ${CREDIT_COST.removeBg} credits`,
+  ]);
+  choices[3].props.onClick();
+  assert.deepEqual(calls, ['remove', 'close']);
+});
+
+test('garment dialog previews the selected file and keeps both extraction modes mapped to their original actions', async () => {
+  const h = await component('NewProjectModal', { expand: true });
+  const changes = [];
+  let creates = 0;
+  const selectedImage = { name: 'Ravens.webp' };
+  const render = traceType => elements(h.render({
+    show: true, initialCategory: 'garment', selectedImage, traceType,
+    setTraceType: value => changes.push(value), onSelectImage: () => creates++,
+  }));
+  const nodes = render('mockup_erase');
+  assert.ok(nodes.some(node => node.type === 'img'));
+  assert.ok(nodes.some(node => node.props?.title === selectedImage.name));
+  const radios = list => list.filter(node => node.props?.type === 'radio');
+  const [pattern, artwork] = radios(nodes);
+  assert.equal(pattern.props.checked, true);
+  assert.equal(artwork.props.checked, false);
+  artwork.props.onChange();
+  const updated = render(changes[0]);
+  assert.equal(radios(updated)[1].props.checked, true);
+  radios(updated)[0].props.onChange();
+  assert.deepEqual(changes, ['mockup_preserve', 'mockup_erase']);
+  assert.equal(creates, 0);
+  updated.find(node => node.type === 'button' && textContent(node).includes('Create Project')).props.onClick();
+  assert.equal(creates, 1);
+});
+
 test('stale Universal category or trace state cannot expose an active create action', async () => {
   let uploads = 0;
   for (const options of [{ initialCategory: 'universal' }, { states: ['details', 'universal'], initialCategory: 'garment' }]) {
@@ -176,6 +222,67 @@ test('Separate Art opens the upload workspace from the dashboard sidebar', async
   assert.equal(dashboard.events.uploaded, 0);
 });
 
+test('the spotlight launches the same Vectorizer picker without starting a generation', async () => {
+  const dashboard = await startScreen();
+  dashboard.nodes.find(node => node.type === 'PrintShopSpotlight').props.onVectorize();
+  assert.equal(dashboard.events.clicks, 1);
+  assert.equal(dashboard.events.uploaded, 0);
+  assert.deepEqual(dashboard.events.created, []);
+});
+
+for (const enabled of [false, true]) {
+  test(`workspace highlights loop with direct navigation dots (Separate Art enabled: ${enabled})`, async () => {
+    const launch = () => {};
+    let step = 0;
+    const sequence = enabled ? ['shop', 'ASTRA', 'solar', 'shop', 'Falcon', 'solar'] : ['shop', 'ASTRA', 'shop', 'Falcon'];
+    for (const example of sequence) {
+      let tick;
+      const carousel = await component('PrintShopSpotlight', {
+        expand: true, states: { 3: step, 4: true },
+        context: {
+          pilotEnabled: enabled,
+          useEffect(effect, deps) { if (deps.length && deps[0] === step && deps[1] === true) effect(); },
+          setTimeout(fn, delay) { assert.equal(delay, 6500); tick = fn; },
+        },
+      });
+      const nodes = elements(carousel.render({ onVectorize: launch }));
+      const slides = nodes.filter(node => node.props?.role === 'group');
+      assert.equal(slides.length, enabled ? 3 : 2);
+      const active = slides.filter(node => !node.props.inert);
+      assert.equal(active.length, 1);
+      if (example === 'shop') {
+        assert.match(active[0].props['aria-label'], /Print shop/);
+      } else if (example === 'solar') {
+        assert.equal(active[0].props.children.type, 'SeparateArtBanner');
+      } else {
+        const banner = elements(active[0]).find(node => node.type === 'VectorizerBanner');
+        assert.equal(banner.props.onVectorize, launch);
+        assert.equal(banner.props.falcon, example === 'Falcon');
+      }
+      const dots = elements(nodes.find(node => node.props?.className === 'dots')).filter(node => node.type === 'button');
+      assert.equal(dots.length, slides.length);
+      assert.equal(nodes.some(node => /^(Play|Pause) highlights$/.test(node.props?.['aria-label'])), false);
+      dots.forEach((dot, index) => {
+        assert.equal(dot.props['aria-current'], slides[index].props.inert ? undefined : 'true');
+        assert.ok(slides[index].props['aria-label'].endsWith(dot.props['aria-label'].slice(5)));
+        dot.props.onClick();
+        assert.equal(carousel.changes.at(-1).value % slides.length, index);
+      });
+      tick();
+      step = carousel.changes.at(-1).value(step);
+    }
+    assert.equal(step, 0);
+  });
+}
+
+test('Separate Art highlight uses the SOLAR project and links to the upload workspace', async () => {
+  const banner = await component('SeparateArtBanner');
+  const nodes = elements(banner.render({}));
+  assert.equal(nodes.find(n => n.type === 'Link').props.href, '/workspace/separate-art');
+  assert.deepEqual(nodes.filter(n => n.type === 'img').map(n => n.props.src),
+    ['original','sunset','rays','sides','palms','sun','lettering'].map(file => '/samples/separate-art/solar/' + file + '.webp'));
+});
+
 test('Vectorizer opens the file picker first and uploads directly into its dedicated workspace', async () => {
   const dashboard = await startScreen();
   const onOpenFeature = dashboard.nodes.find(node => node.type === 'WorkspaceSidebar').props.onOpenFeature;
@@ -196,6 +303,66 @@ test('Vectorizer opens the file picker first and uploads directly into its dedic
   assert.deepEqual(dashboard.events.created, [{ action: 'create-vectorizer', sourceUrl: 'https://storage.test/file.png', name: 'artwork' }]);
   dashboard.nodes.find(node => node.type === 'RecentProjects').props.onNavigate({ id: 'saved', canvas_data: { tool: VECTORIZER_WORKSPACE } });
   assert.deepEqual(dashboard.events.navigated, ['/workspace/vectorizer?project=new-vectorizer', '/workspace/vectorizer?project=saved']);
+});
+
+test('Separate Art shows only Generating and the logo for every active phase', async () => {
+  for (const phase of ['starting', 'generating', 'arranging', 'opening', undefined]) {
+    const h = await component('../workspace/[id]/layers/ObjectLayersGenerateButton', {
+      context: { useRateCooldown: () => phase ? 3 : 0 },
+    });
+    const bar = h.render({ label: 'VELA PRO', cost: 16, phase });
+    assert.equal(bar.props['data-generation-progress'], true);
+    assert.equal(bar.props['data-generation-phase'], phase);
+    assert.equal(bar.props['aria-busy'], !!phase);
+    assert.equal(textContent(bar).trim(), phase ? 'Generating' : 'VELA PRO');
+    assert.equal(elements(bar).some(node => node.type === 'CreditAmount'), !phase);
+    assert.equal(elements(bar).some(node => node.type === 'GenerationLogo'), !!phase);
+    if (phase) assert.equal(bar.props.title, 'Generating');
+    else assert.equal(h.render({ ready: true }).props['data-generation-phase'], 'complete');
+  }
+});
+
+test('shared upscale and background removal controls hide their price only while generating', async () => {
+  const h = await component('../../components/GenerateButton');
+  const props = { children: 'Remove Background', detail: '2 credits' };
+  const busy = h.render({ ...props, busy: true });
+  assert.equal(textContent(busy).trim(), 'Generating');
+  assert.equal(busy.props.title, 'Generating');
+  assert.equal(busy.props['data-generation-phase'], 'running');
+  assert.ok(elements(busy).some(node => node.type === 'GenerationLogo'));
+  assert.match(textContent(h.render(props)), /Remove Background\s+2 credits/);
+  assert.equal(textContent(h.render({ busy: true, busyLabel: 'Creating Workspace…' })).trim(), 'Creating Workspace…');
+});
+
+test('Vectorizer shows the Separate Art logo without a circle only during generation', async () => {
+  const panelStyles = new Proxy({}, { get: (_target, key) => key });
+  const LOGO_ACTIVE = ['starting', 'queued', 'running', 'saving', 'refunding'];
+  for (const status of ['request', ...LOGO_ACTIVE, 'failed', 'succeeded', 'idle', 'cooldown', 'download']) {
+    const busy = status === 'request' ? 'vectorize' : status === 'download' ? 'download' : '';
+    const h = await component('../workspace/vectorizer/VectorizerWorkspace', {
+      states: { 1: busy },
+      context: { panelStyles, LOGO_ACTIVE, useRateCooldown: () => ['running', 'cooldown'].includes(status) ? 3 : 0 },
+    });
+    const jobs = [{ id: 'source', operation: 'import' }];
+    if (!['request', 'idle', 'cooldown'].includes(status)) jobs.push({ id: 'job', operation: 'vectorize', status });
+    const nodes = elements(h.render({ initialProject: { id: 'test', jobs } }));
+    const bar = nodes.find(node => node.props.className === 'generationBar');
+    const button = elements(bar).find(node => node.type === 'button');
+    const generating = status === 'request' || LOGO_ACTIVE.includes(status);
+    assert.equal(button.props['aria-busy'], generating);
+    assert.equal(bar.props['data-generation-progress'], true);
+    assert.equal(bar.props['data-generation-phase'], generating ? (status === 'saving' ? 'saving' : 'running') : status === 'succeeded' ? 'complete' : undefined);
+    assert.equal(elements(bar).some(node => node.type === 'CreditAmount'), !generating);
+    if (generating) {
+      assert.equal(textContent(bar).trim(), 'Generating');
+      assert.equal(button.props['aria-label'], 'Generating');
+      assert.equal(button.props.title, 'Generating');
+    }
+    assert.equal(elements(button).some(node => node.type === 'GenerationLogo'), generating);
+    assert.equal(elements(button).some(node => node.props.className === 'generateCircle'), !generating);
+    assert.equal(elements(button).some(node => node.type === 'Loader2'), false);
+    if (generating) assert.equal(button.props.disabled, true);
+  }
 });
 
 test('the populated Vectorizer uses Garment workspace controls and shows the VELA model name', async () => {

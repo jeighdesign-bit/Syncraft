@@ -8,6 +8,17 @@
 }
 .section, .exportSection { padding: 16px; }
 .section { border-bottom: 1px solid #2a2a2a; }
+.loadingIcon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+}
+.loadingIcon :global(.generation-loading__logo) {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
 .heading {
   display: block;
   color: #fff;

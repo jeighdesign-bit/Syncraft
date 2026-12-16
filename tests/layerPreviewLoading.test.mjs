@@ -56,13 +56,13 @@ test('the canvas keeps the original visible during layer loading and allows retr
   const props = { preview: { width: 800, height: 1000 }, sourceUrl: 'blob:original', rows: [] };
   const pending = Canvas(props);
   assert.equal(find(pending, node => node.props.alt === 'Source artwork').props.src, props.sourceUrl);
-  assert.equal(find(pending, node => node.props.role === 'status').props.children[0], 'Loading layers…');
+  assert.equal(find(pending, node => node.type === 'GenerationLoading').props.label, 'Opening layers');
   assert.equal(find(pending, node => node.type === 'CompositionArtwork'), undefined);
 
   const retry = () => {};
-  const failure = Canvas({ ...props, error: 'Could not load the layer preview.', onRetryPreview: retry });
+  const failure = Canvas({ ...props, error: 'Could not load the layer preview.', onRetry: retry });
   assert.ok(find(failure, node => node.props.alt === 'Source artwork'));
-  assert.equal(find(failure, node => node.props.children.includes('Retry preview')).props.onClick, retry);
+  assert.equal(find(failure, node => node.props.children.includes('Try again')).props.onClick, retry);
 
   const ready = Canvas({ ...props, assets: { pieces: new Map() } });
   assert.ok(find(ready, node => node.type === 'CompositionArtwork'));

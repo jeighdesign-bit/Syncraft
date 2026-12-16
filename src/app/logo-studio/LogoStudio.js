@@ -1,12 +1,13 @@
 'use client';
 
 import { reportCooldown, useRateCooldown } from '@/lib/useRateCooldown';
+import { useImageZoom } from '@/lib/useImageZoom';
 import CreditAmount from '@/components/CreditAmount';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import WorkspaceHeader from '@/components/WorkspaceHeader';
-import GenerationLoading from '@/components/GenerationLoading';
+import GenerationLoading, { GenerationLogo } from '@/components/GenerationLoading';
 import WorkspaceTabs from '@/components/WorkspaceTabs';
 import Select from '@/components/Select';
 import { toast } from '@/components/Toast';
@@ -66,6 +67,17 @@ function StyleMark({ index = 0 }) {
       : index === 6 ? <><path d="M8 34c0-26 32-26 32 0H8Zm7-6c0-16 18-16 18 0H15Z" /><path d="M24 17v17" /></>
       : <><path d="m24 6 6 12 12 6-12 6-6 12-6-12-12-6 12-6 6-12Z" /><path d="m24 17 7 7-7 7-7-7 7-7Z" /></>}
   </g></svg>;
+}
+
+function LogoPreview({ source, label, previous, compare, background, children }) {
+  const { handlers, imageStyle } = useImageZoom({ source });
+  return (
+    <div {...handlers} className={`${styles.preview} ${styles[background]} ${compare ? styles.comparison : ''}`}>
+      {children}
+      {compare && previous && <figure><img draggable={false} style={imageStyle} src={previous} alt="Previous logo version" /><figcaption>Before</figcaption></figure>}
+      <figure><img draggable={false} style={imageStyle} src={source} alt={label} /><figcaption>{compare ? 'After' : ''}</figcaption></figure>
+    </div>
+  );
 }
 
 export default function LogoStudio({ projectId: initialId = null, initialExample = null }) {
@@ -266,8 +278,9 @@ export default function LogoStudio({ projectId: initialId = null, initialExample
   const variationStyles = LOGO_STYLES.filter(item => isLogoStyleAvailable(item.id, variationSource?.mode || 'text'));
   const parent = jobs.find(job => job.id === selected?.sourceId && job.status === 'succeeded');
   const hasActive = jobs.some(job => LOGO_ACTIVE.includes(job.status));
-  const showLogoPreview = Boolean(selected) && !projectLoading && !busy && !hasActive;
-  const locked = busy || hasActive || projectLoading;
+  const generating = busy || hasActive;
+  const locked = generating || projectLoading;
+  const showLogoPreview = Boolean(selected) && !locked;
   const projectAccess = project?.access || 'owner';
   const canEditProject = ['owner', 'edit'].includes(projectAccess);
   const isProjectOwner = projectAccess === 'owner';
@@ -543,16 +556,15 @@ export default function LogoStudio({ projectId: initialId = null, initialExample
         </div>
         {!showLogoPreview && <div className={styles.previewToolbar} aria-hidden="true" />}
         {projectLoading ? <div className={styles.previewStage}><div className={`${styles.empty} ${styles.emptyCanvas}`}><Loader2 className={styles.spin} size={30} /><h2>Opening your workspace…</h2></div></div>
-          : busy || hasActive ? <div className={`${styles.previewStage} ${styles.emptyStage}`}><div className={`${styles.empty} ${styles.emptyCanvas} ${styles.generatingCanvas}`}><GenerationLoading label="Generating your logo" /></div></div>
+          : generating ? <div className={`${styles.previewStage} ${styles.emptyStage}`}><div className={`${styles.empty} ${styles.emptyCanvas} ${styles.generatingCanvas}`}><GenerationLoading label="Generating your logo" /></div></div>
           : selected ? <>
             <div className={styles.previewToolbar}><span>{displayOperation[selected.operation]} <b>{selected.format.toUpperCase()}</b><b>Saved style: {LOGO_STYLES.find(item => item.id === variationSource?.style)?.name || 'Original'}</b></span><div>{parent && <button aria-pressed={compare} onClick={() => setCompare(!compare)}><Layers3 size={13} /> Compare</button>}<div className={styles.backgroundChoices} aria-label="Preview background">{['white', 'dark', 'checker'].map(value => <button key={value} aria-label={`${value} preview background`} aria-pressed={background === value} className={styles[value]} onClick={() => setBackground(value)} />)}</div></div></div>
             <div className={styles.previewStage}>
-            <div className={`${styles.preview} ${styles[background]} ${compare ? styles.comparison : ''}`}>
+            <LogoPreview key={selected.id} source={imageSrc(selected.url)} label={`${brand || project.name} logo, ${displayOperation[selected.operation]}`}
+              previous={parent && imageSrc(parent.url)} compare={compare} background={background}>
               <button type="button" className={styles.closePreview} disabled={locked} aria-label="Close logo preview" title="Close preview and create another logo"
                 onClick={() => { requestedPreviewId.current = null; setSelectedId(''); setCompare(false); setEditing(false); setPrompt(''); setEditPrompt(''); promptRef.current?.focus(); }}><X size={18} aria-hidden="true" /></button>
-              {compare && parent && <figure><img src={imageSrc(parent.url)} alt="Previous logo version" /><figcaption>Before</figcaption></figure>}
-              <figure><img src={imageSrc(selected.url)} alt={`${brand || project.name} logo, ${displayOperation[selected.operation]}`} /><figcaption>{compare ? 'After' : ''}</figcaption></figure>
-            </div>
+            </LogoPreview>
             </div>
             <div className={styles.actions}>
               <LogoReview selected={selected} jobs={jobs} imageSrc={imageSrc} onSelect={selectSavedLogo} onReuse={reuseSavedBrief} disabled={locked} canReuse={canEditProject} />
@@ -624,11 +636,11 @@ export default function LogoStudio({ projectId: initialId = null, initialExample
                   {!(editing && selected) && <ColorControls settings={designSettings} onChange={updateDesignSettings} disabled={inputLocked} />}
                   {!(editing && selected) && <div className={styles.promptOptions} role="group" aria-label="Number of logo options"><span>Options</span>{Array.from({ length: LOGO_BATCH_LIMIT }, (_, index) => index + 1).map(number => <button type="button" key={number} disabled={inputLocked} aria-pressed={generationCount === number} onClick={() => setCount(number)}>{number}</button>)}</div>}
                   {editing && selected && <span className={styles.promptMode}>Original preserved</span>}
-                  <span className={styles.promptCost} aria-live="polite" aria-atomic="true"><CreditAmount amount={editing && selected ? LOGO_COST.edit : generationUnitCost * generationCount} unit="" /></span>
+                  <span className={styles.promptCost} aria-live="polite" aria-atomic="true">{generating ? 'Generating' : <CreditAmount amount={editing && selected ? LOGO_COST.edit : generationUnitCost * generationCount} unit="" />}</span>
                   <button className={styles.generate} disabled={cooldown > 0 || inputLocked || enhancing || (editing && selected ? !editPrompt.trim() : !canGenerate) || !authReady} type="submit"
-                    aria-label={!canEditProject ? 'View-only project' : locked ? 'Creating logos' : editing && selected ? 'Apply edit' : `Generate ${generationCount} ${generationCount === 1 ? 'logo' : 'logos'}`}
-                    title={!canEditProject ? 'View-only project' : locked ? 'Creating…' : editing && selected ? 'Apply edit' : missingBrandMessage || `Generate ${generationCount} ${generationCount === 1 ? 'logo' : 'logos'}`} aria-busy={locked} aria-describedby={missingBrandMessage ? 'logo-generation-requirement logo-prompt-cost' : 'logo-prompt-cost'}>
-                    {cooldown ? `${cooldown}s` : locked ? <Loader2 className={styles.spin} size={20} aria-hidden="true" /> : <ArrowUp size={20} strokeWidth={1.8} aria-hidden="true" />}
+                    aria-label={!canEditProject ? 'View-only project' : generating ? 'Generating' : projectLoading ? 'Loading project' : editing && selected ? 'Apply edit' : `Generate ${generationCount} ${generationCount === 1 ? 'logo' : 'logos'}`}
+                    title={!canEditProject ? 'View-only project' : generating ? 'Generating' : projectLoading ? 'Loading project' : editing && selected ? 'Apply edit' : missingBrandMessage || `Generate ${generationCount} ${generationCount === 1 ? 'logo' : 'logos'}`} aria-busy={generating} aria-describedby={generating ? undefined : missingBrandMessage ? 'logo-generation-requirement logo-prompt-cost' : 'logo-prompt-cost'}>
+                    {generating ? <GenerationLogo size={24} /> : cooldown ? `${cooldown}s` : <ArrowUp size={20} strokeWidth={1.8} aria-hidden="true" />}
                   </button>
                 </div>
               </div>

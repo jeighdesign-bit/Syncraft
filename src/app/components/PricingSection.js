@@ -1,8 +1,8 @@
 "use client";
 
 import CreditAmount from '@/components/CreditAmount';
-import { useState } from "react";
-import { ArrowRight, Check } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, Check, CreditCard, Layers } from "lucide-react";
 import { CREDIT_PLANS } from "@/lib/paymentPlans";
 import { TEMPORARY_BANK_QR_ENABLED } from "@/lib/paymentMethods.mjs";
 import { CREDIT_COST } from "@/lib/pricing";
@@ -28,9 +28,18 @@ const PLANS = Object.values(CREDIT_PLANS).map((plan) => ({
 
 export default function PricingSection({ isSignedIn, onSelectPlan, compact = false }) {
   const [currency, setCurrency] = useState("PHP");
+  const section = useRef(null);
+  const [inView, setInView] = useState(false);
+
+  useEffect(() => {
+    if (compact) return;
+    const observer = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting));
+    observer.observe(section.current);
+    return () => observer.disconnect();
+  }, [compact]);
 
   return (
-    <section id={compact ? undefined : "pricing"} className={`${styles.section}${compact ? ` ${styles.compact}` : ""}`} aria-labelledby={compact ? undefined : "pricing-heading"} aria-label={compact ? "Credit packages" : undefined}>
+    <section ref={section} data-pricing-visible={inView} id={compact ? undefined : "pricing"} className={`${styles.section}${compact ? ` ${styles.compact}` : ""}`} aria-labelledby={compact ? undefined : "pricing-heading"} aria-label={compact ? "Credit packages" : undefined}>
       {!compact && <header className={styles.header}>
         <SectionBadge className={styles.eyebrow}>Pricing plan</SectionBadge>
         <h2 id={compact ? "modal-pricing-heading" : "pricing-heading"}>More room to <span>create.</span></h2>
@@ -76,10 +85,20 @@ export default function PricingSection({ isSignedIn, onSelectPlan, compact = fal
       </div>
 
       <div className={styles.notes}>
-        <p className={styles.note}>Allowances are alternatives, not combined totals. Logo Studio creation uses <CreditAmount amount={CREDIT_COST.logoGenerate} /> per logo; variations use <CreditAmount amount={CREDIT_COST.logoVariations} /> per output; standard extraction uses <CreditAmount amount={CREDIT_COST.trace} />. Some workflows use more.</p>
-        <p className={styles.note}>
-          The {CREDIT_PLANS.tingi.price} Tingi plan is not available for international cards because card-processing costs make this small transaction impractical. USD card prices are separate checkout prices—not direct peso conversions—and may include payment processing, cross-border or currency-conversion costs, and applicable taxes.
-        </p>
+        <div className={styles.creditGuide}>
+          <h3><Layers size={16} aria-hidden="true" />Credits per output</h3>
+          <dl className={styles.rates}>
+            <div><dt>New logo</dt><dd><CreditAmount amount={CREDIT_COST.logoGenerate} unit="" /></dd></div>
+            <div><dt>Logo variation</dt><dd><CreditAmount amount={CREDIT_COST.logoVariations} unit="" /></dd></div>
+            <div><dt>1K extraction</dt><dd><CreditAmount amount={CREDIT_COST.trace} unit="" /></dd></div>
+          </dl>
+          <p>Each estimate uses your full balance for one tool. You can mix tools. Higher resolutions cost more.</p>
+        </div>
+        <div className={styles.cardGuide}>
+          <h3><CreditCard size={16} aria-hidden="true" />International cards</h3>
+          <p>To keep fees low, <strong>{CREDIT_PLANS.tingi.label} ({CREDIT_PLANS.tingi.price})</strong> only accepts local QR payments in PHP.</p>
+          <p>USD prices are set separately and may include processing, cross-border and currency conversion fees, plus taxes.</p>
+        </div>
       </div>
     </section>
   );

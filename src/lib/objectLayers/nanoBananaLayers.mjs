@@ -2,11 +2,13 @@ import { createHash } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { createFalClient } from '@fal-ai/client';
 import sharp from 'sharp';
-import { fetchWithSSRFProtection } from '../ssrf.js';
+import { fetchWithSSRFProtection, responseToLimitedBuffer } from '../ssrf.js';
 import { BACKGROUND_DESIGN, layerError } from './review.mjs';
 
-export const NANO_BANANA_LAYER_MODEL = 'google/nano-banana-3/layer-decomposition';
-const settings = Object.freeze({ aspect_ratio: 'auto', resolution: '1K', num_layers: 6, thinking_level: 'medium', safety_tolerance: '4' });
+export const NANO_BANANA_LAYER_MODEL = 'gemini-nano-banana-3';
+export const LEGACY_FAL_LAYER_MODEL = 'google/nano-banana-3/layer-decomposition';
+const endpoint = 'https://generativelanguage.googleapis.com/v1beta/interactions';
+const settings = Object.freeze({ image_size: '1K', num_layers: 6, thinking_level: 'medium' });
 const prompt = `Decompose the supplied flat artwork into 6 full-canvas, position-aligned editable PNG layers. Use only the supplied artwork to identify the content. Keep the original composition, canvas edges, exact lettering, colors, proportions, orientation, and stacking order.
 
 Start with the clean foundational base. Reserve separate transparent layer slots for the largest visually distinct background ornaments, borders, or patterned fields before dividing the foreground. Where a border or motif has an obvious silhouette against the base and can move as a whole, put it on its own transparent layer. Keep each ornament's internal strokes, dots, gradients, and textures attached, and keep visually separate large ornaments independently editable. For a background with a continuous integrated pattern, preserve that pattern as one intact group. Reconstruct only the newly exposed base beneath removed artwork.
@@ -15,7 +17,8 @@ Use the remaining layers for meaningful foreground units. Keep a title lockup to
 
 const maxLayerPixels = 4_000_000;
 const maxLayerBytes = 16 * 1024 * 1024;
-export const NANO_BANANA_REFERENCE_MAX_BYTES = 20 * 1024 * 1024;
+// Leave room for base64 and JSON in the inline request.
+export const NANO_BANANA_REFERENCE_MAX_BYTES = 14 * 1024 * 1024;
 
 export async function prepareNanoBananaReference(source) {
   if (source.length <= NANO_BANANA_REFERENCE_MAX_BYTES) {
@@ -30,22 +33,9 @@ export async function prepareNanoBananaReference(source) {
   const image = await sharp(source).resize({ width: 2048, height: 2048, fit: 'inside', withoutEnlargement: true })
     .png().toBuffer();
   if (image.length > NANO_BANANA_REFERENCE_MAX_BYTES) {
-    throw layerError('Could not fit the artwork within the 20 MiB upload limit.', 413);
+    throw layerError('Could not fit the artwork within the inline image limit.', 413);
   }
   return { image, mime: 'image/png', filename: 'flat-artwork.png' };
-}
-
-function providerFailureMessage(error) {
-  if (error.status === 422 && error.body) {
-    const detail = error.body.detail;
-    const messages = typeof detail === 'string' ? [detail]
-      : Array.isArray(detail) ? detail.map(item => item?.msg) : [];
-    if (messages.some(message => typeof message === 'string' && /file size exceeds|file too large/i.test(message))) {
-      return 'The provider rejected the upload because it exceeded 20 MiB.';
-    }
-    return 'The provider rejected this artwork (422). Check the original file before retrying.';
-  }
-  return error.status && error.message?.trim() || 'Could not reach the separation service. Check the connection and try again.';
 }
 
 async function downloadLayer(layer, signal) {
@@ -106,58 +96,114 @@ export async function nativeArtworkParts(images) {
   });
 }
 
+// Only retrieve paid requests submitted before the switch to Google.
+async function resumeFalLayers(fal, requestId, signal, fetchLayer) {
+  const queued = { requestId, abortSignal: signal };
+  while ((await fal.queue.status(LEGACY_FAL_LAYER_MODEL, queued)).status !== 'COMPLETED') {
+    await wait(1500, undefined, { signal });
+  }
+  const result = await fal.queue.result(LEGACY_FAL_LAYER_MODEL, queued);
+  const layers = result.data?.layers;
+  if (!Array.isArray(layers) || layers.length < 3 || layers.length > settings.num_layers ||
+    layers.some(layer => typeof layer?.url !== 'string')) {
+    throw layerError('Nano Banana did not return usable artwork layers.', 422);
+  }
+  return Promise.all(layers.map(layer => fetchLayer(layer, signal)));
+}
+
+function googleFailure(status) {
+  if ([401, 403].includes(status)) return 'Check the Gemini API key and model access on the server.';
+  if (status === 429) return 'Gemini is at its usage limit. Please try again later.';
+  if (status === 400) return 'Gemini rejected the separation request. Check the artwork and server configuration.';
+  return 'Gemini could not separate the artwork (' + status + '). Try again later.';
+}
+
+async function requestGoogleLayers(reference, apiKey, signal, fetchImpl) {
+  // One stateless request. Never replay or switch providers on an ambiguous timeout.
+  const response = await fetchImpl(endpoint, {
+    method: 'POST', redirect: 'error', signal,
+    headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json', 'Api-Revision': '2026-05-20' },
+    body: JSON.stringify({
+      model: NANO_BANANA_LAYER_MODEL, store: false,
+      input: [
+        { type: 'image', mime_type: reference.mime, data: reference.image.toString('base64') },
+        { type: 'text', text: prompt },
+      ],
+      generation_config: { thinking_level: settings.thinking_level },
+      // Let Gemini match the input aspect ratio and keep the base layer opaque.
+      response_format: { type: 'image', image_size: settings.image_size, mime_type: 'image/png' },
+    }),
+  });
+  if (!response.ok) throw layerError(googleFailure(response.status), response.status);
+  const bytes = await responseToLimitedBuffer(response, 4 * Math.ceil(maxLayerBytes / 3) * settings.num_layers + 1024 * 1024);
+  return JSON.parse(bytes.toString('utf8'));
+}
+
+function googleImages(result) {
+  if (result.status !== 'completed' || !Array.isArray(result.steps)) {
+    throw layerError('Gemini did not complete the layer separation.', 502);
+  }
+  const images = [];
+  for (const step of result.steps) {
+    if (step?.type !== 'model_output' || !Array.isArray(step.content)) continue;
+    for (const part of step.content) {
+      if (part?.type !== 'image') continue;
+      if (images.length >= settings.num_layers || (part.mime_type && part.mime_type !== 'image/png') ||
+        typeof part.data !== 'string' || !part.data || Buffer.byteLength(part.data, 'base64') > maxLayerBytes) {
+        throw layerError('Gemini returned invalid artwork layers.', 422);
+      }
+      images.push(Buffer.from(part.data, 'base64'));
+    }
+  }
+  return images;
+}
+
 export async function generateNanoBananaLayers({ store, projectId, job, token, apiKey,
-  fal = createFalClient({ credentials: apiKey }), fetchImpl = fetch, fetchLayer = downloadLayer }) {
-  const previous = (await store.generationLog(projectId, job.id)).find(entry => entry.response);
-  let requestId = previous?.response?.status === 'provider_pending' ? previous.response.requestId : null;
-  const reference = requestId ? null : await prepareNanoBananaReference(await store.source(projectId, job.id));
-  const endpoint = 'https://queue.fal.run/' + NANO_BANANA_LAYER_MODEL;
-  await store.beginGeneration(projectId, job.id, token, {
-    provider: 'fal', endpoint, model: NANO_BANANA_LAYER_MODEL, prompt, settings,
-    ...(requestId && { resumedRequest: requestId }),
-    inputs: reference ? [{ filename: reference.filename, mime: reference.mime, bytes: reference.image.length,
-      sha256: createHash('sha256').update(reference.image).digest('hex') }] : previous.request.inputs,
+  fal, fetchImpl = fetch, fetchLayer = downloadLayer }) {
+  const legacy = job.model === LEGACY_FAL_LAYER_MODEL;
+  const previous = legacy && (await store.generationLog(projectId, job.id)).find(entry => entry.response);
+  const requestId = previous?.response?.requestId;
+  if (legacy && (previous?.response?.status !== 'provider_pending' || !requestId)) {
+    throw layerError('Could not find the previous separation request.', 409);
+  }
+  const reference = legacy ? null : await prepareNanoBananaReference(await store.source(projectId, job.id));
+  await store.beginGeneration(projectId, job.id, token, legacy ? { ...previous.request, resumedRequest: requestId } : {
+    provider: 'google', endpoint, model: NANO_BANANA_LAYER_MODEL, prompt, settings,
+    inputs: [{ filename: reference.filename, mime: reference.mime, bytes: reference.image.length,
+      sha256: createHash('sha256').update(reference.image).digest('hex') }],
   });
 
   const signal = AbortSignal.timeout(250_000);
+  const details = legacy ? { requestId } : {};
   try {
-    if (!requestId) {
-      const file = new File([reference.image], reference.filename, { type: reference.mime });
-      const image_url = await fal.storage.upload(file, { lifecycle: { expiresIn: '1d' } });
-      // Do not replay a paid submission on an ambiguous transport error.
-      const submission = await fetchImpl(endpoint, {
-        method: 'POST', redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
-        headers: { Authorization: 'Key ' + apiKey, 'Content-Type': 'application/json', 'x-fal-request-timeout': '75',
-          'x-fal-object-lifecycle-preference': '{"expiration_duration_seconds":86400}' },
-        body: JSON.stringify({ image_url, prompt, ...settings }),
-      });
-      if (!submission.ok) throw layerError('Nano Banana could not start the separation (' + submission.status + ').', 502);
-      const { request_id } = await submission.json();
-      if (typeof request_id !== 'string' || !/^[\w-]{1,120}$/.test(request_id)) throw layerError('Nano Banana did not return a request ID.', 502);
-      requestId = request_id;
+    let images;
+    if (legacy) {
+      images = await resumeFalLayers(fal ?? createFalClient({ credentials: apiKey }), requestId, signal, fetchLayer);
+    } else {
+      const result = await requestGoogleLayers(reference, apiKey, signal, fetchImpl);
+      const counters = ['total_input_tokens', 'total_output_tokens', 'total_thought_tokens', 'total_tokens'];
+      details.usage = Object.fromEntries(counters.filter(key => Number.isSafeInteger(result.usage?.[key]))
+        .map(key => [key, result.usage[key]]));
+      const breakdown = result.usage?.output_tokens_by_modality;
+      if (Array.isArray(breakdown)) {
+        for (const item of breakdown) {
+          if (['image', 'text'].includes(item?.modality) && Number.isSafeInteger(item.tokens)) {
+            details.usage[item.modality + '_output_tokens'] = item.tokens;
+          }
+        }
+      }
+      images = googleImages(result);
     }
-    await store.finishGeneration(job.id, token, { status: 'provider_pending', requestId });
-    const queued = { requestId, abortSignal: signal };
-    while ((await fal.queue.status(NANO_BANANA_LAYER_MODEL, queued)).status !== 'COMPLETED') {
-      await wait(1500, undefined, { signal });
-    }
-    const result = await fal.queue.result(NANO_BANANA_LAYER_MODEL, queued);
-    const layers = result.data?.layers;
-    if (!Array.isArray(layers) || layers.length < 3 || layers.length > settings.num_layers ||
-      layers.some(layer => typeof layer?.url !== 'string')) {
-      throw layerError('Nano Banana did not return usable artwork layers.', 422);
-    }
-    await store.finishGeneration(job.id, token, { status: 'provider_pending', requestId, stage: 'arranging' });
-    const images = await Promise.all(layers.map(layer => fetchLayer(layer, signal)));
+    await store.finishGeneration(job.id, token, { ...details, status: legacy ? 'provider_pending' : 'validating', stage: 'arranging' });
     const parts = await nativeArtworkParts(images);
     await store.stageNativeLayers(projectId, job.id, token, parts);
-    await store.finishGeneration(job.id, token, { status: 'layers_received', requestId, layerCount: parts.length,
+    await store.finishGeneration(job.id, token, { ...details, status: 'layers_received', layerCount: parts.length,
       width: parts[0].width, height: parts[0].height });
   } catch (error) {
-    const retry = requestId && ![400, 404, 410, 413, 422].includes(error.status);
+    const retry = legacy && ![400, 404, 410, 413, 422].includes(error.status);
     const message = retry ? 'Could not finish loading the generated layers. Retry to resume the same request.'
-      : providerFailureMessage(error);
-    await store.finishGeneration(job.id, token, { status: retry ? 'provider_pending' : 'provider_error', requestId, message,
+      : !legacy && error.status ? error.message : 'Could not finish the separation. Please try again.';
+    await store.finishGeneration(job.id, token, { ...details, status: retry ? 'provider_pending' : 'provider_error', message,
       httpStatus: error.status ?? null });
     throw layerError(message, 502);
   }

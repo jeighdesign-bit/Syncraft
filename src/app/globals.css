@@ -635,6 +635,50 @@ html, body {
   animation: spin 1s linear infinite;
 }
 
+/* Keep the fill mounted at zero between runs so every tool starts on the left. */
+[data-generation-progress] { position: relative; isolation: isolate; }
+[data-generation-progress][data-generation-phase]:not(:focus-within) { overflow: clip; }
+[data-generation-progress]::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  inset: 1px auto 1px 1px;
+  width: var(--generation-fill, 12%);
+  border-radius: inherit;
+  background: linear-gradient(105deg, #2b429a 10%, #6653b4 45%, #7960b2 52%, #5740a2 64%, #3946ab) 0 0 / 220% 100%;
+  transition: width var(--generation-duration, 3s) cubic-bezier(.12, .6, .33, 1);
+  animation: generationFlow 2.2s ease-in-out infinite alternate;
+}
+/* Each stage eases toward a ceiling. Reserve the last stretch for success. */
+[data-generation-phase=running] { --generation-fill: 86%; --generation-duration: 24s; }
+[data-generation-phase=generating],
+[data-generation-phase=step1] { --generation-fill: 44%; --generation-duration: 20s; }
+[data-generation-phase=arranging],
+[data-generation-phase=step2] { --generation-fill: 78%; --generation-duration: 9s; }
+[data-generation-phase=opening], [data-generation-phase=saving],
+[data-generation-phase=step3] { --generation-fill: 94%; --generation-duration: 6s; }
+[data-generation-progress]:not([data-generation-phase])::before {
+  width: 0;
+  opacity: 0;
+  transition: none;
+  animation: none;
+}
+@starting-style {
+  [data-generation-progress][data-generation-phase]::before { width: 0; }
+}
+[data-generation-progress][data-generation-phase=complete]::before {
+  width: calc(100% - 2px);
+  opacity: 0;
+  transition: width .4s ease-out, opacity .25s ease .48s;
+  animation: none;
+}
+@keyframes generationFlow { to { background-position: 100% 0; } }
+@media (prefers-reduced-motion: reduce) {
+  [data-generation-phase]::before,
+  [data-generation-progress][data-generation-phase=complete]::before { transition: none; animation: none; }
+}
+
 /* Full-canvas AI generation loader: a restrained dot field behind the
    existing looping Syncraft mark. */
 .generation-loading {

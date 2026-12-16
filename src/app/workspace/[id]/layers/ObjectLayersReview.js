@@ -13,7 +13,7 @@ import { useLayerPreview, layerThumbnail } from './useLayerPreview';
 import { useLayerAction } from './useLayerAction';
 import styles from './ObjectLayers.module.css';
 
-export default function ObjectLayersReview({ projectName, job, preview, sourceUrl, busy: workspaceBusy, editor, call, onSaved, onTool, onExport, sidebarOpen, onToggleSidebar, artworkActions, onArtworkAction }) {
+export default function ObjectLayersReview({ projectName, job, preview, sourceUrl, busy: workspaceBusy, workspaceError, editor, call, onSaved, onTool, onExport, sidebarOpen, onToggleSidebar, artworkActions, onArtworkAction }) {
   const [saveStatus, setSaveStatus] = useState('');
   const [autosave] = useState(() => {
     let storage;
@@ -64,8 +64,7 @@ export default function ObjectLayersReview({ projectName, job, preview, sourceUr
   const target = selected === BACKGROUND_DESIGN && members.length ? BACKGROUND_DESIGN : selectedRow?.ids[0] ?? 'composition';
   const targetName = selectedRow?.name || (target === BACKGROUND_DESIGN ? target : 'Visible composition');
   const targetRows = selectedRow ? [selectedRow] : target === BACKGROUND_DESIGN ? members : stack;
-  const { assets, error, retry } = useLayerPreview(preview);
-  const canOpenTool = Boolean(assets) && !busy && targetRows.some(row => !isLayerHidden(row, folderHidden));
+  const canOpenTool = !busy && targetRows.some(row => !isLayerHidden(row, folderHidden));
   const vectorId = selectedRow?.ids.length === 1 && job.objects.find(part => part.id === selectedRow.ids[0] && part.vector)?.id;
   const retained = job.objects[0]?.retainedObjectCount || 0;
   const layerStatus = job.objects[0]?.groupedBackground
@@ -80,6 +79,7 @@ export default function ObjectLayersReview({ projectName, job, preview, sourceUr
     ? 'Recovered from the original. Remaining artwork is on the base layer.'
     : retained > 0 && `${retained} ${retained === 1 ? 'element' : 'elements'} stayed on the background.`;
   const editIndex = rows.findIndex(row => row.ids[0] === editing);
+  const { assets, error, retry } = useLayerPreview(preview);
   const waitingForCopy = swap && assets && !assets.pieces.has(swap.copy) &&
     stack.some(row => row.ids.includes(swap.copy) && !row.hidden);
   const membership = JSON.stringify(rows.map(row => [row.ids, row.tint]));
@@ -188,8 +188,8 @@ export default function ObjectLayersReview({ projectName, job, preview, sourceUr
   }
 
   return <>
-    <ObjectLayersCanvas projectName={projectName} job={job} preview={preview} sourceUrl={sourceUrl} assets={assets} error={error} onRetryPreview={error ? retry : undefined} rows={stack} selected={selected} linkedRows={linkedRows} onSelect={selectFromCanvas}
-      busy={!!busy} sidebarOpen={sidebarOpen} onToggleSidebar={onToggleSidebar}
+    <ObjectLayersCanvas projectName={projectName} job={job} preview={preview} sourceUrl={sourceUrl} assets={assets} error={workspaceError || error} onRetry={!workspaceError && error ? retry : undefined} rows={stack} selected={selected} linkedRows={linkedRows} onSelect={selectFromCanvas}
+      busy={!!busy} opening={workspaceBusy} sidebarOpen={sidebarOpen} onToggleSidebar={onToggleSidebar}
       revealLayerId={swap?.copy}
       loadingLayer={layerAction.pending
         ? { id: layerAction.pendingTarget, label: 'Applying ' + layerAction.pending + ' to the selected layer' }

@@ -5,6 +5,7 @@ import { memo, useRef, useState } from "react";
 import { Download, Columns2, FolderDown, Loader2, X, ImageMinus, Eraser, Scissors, Expand, WandSparkles, ArrowUp } from "lucide-react";
 import Select from '@/components/Select';
 import AdobeAppIcon from '@/components/AdobeAppIcon';
+import { GenerationLogo } from '@/components/GenerationLoading';
 import ObjectLayersAction from './ObjectLayersAction';
 import ExtractionGenerationSettings from './ExtractionGenerationSettings';
 import { useExtractionModels } from '../hooks/useExtractionModels';
@@ -13,9 +14,10 @@ import { CREDIT_COST } from "@/lib/pricing";
 import CreditAmount from '@/components/CreditAmount';
 import { DEFAULT_EXTRACTION_RESOLUTION, EXTRACTION_RESOLUTIONS, extractionCredits, extractionDisplayName, supportsExtractionResolution } from '@/lib/extractionResolution.mjs';
 import { canResumeTraceUpscale } from "@/lib/traceRequestPolicy.mjs";
+import { hasPreparedSource } from "@/lib/workspaceSource.mjs";
 import { REFERENCE_CATEGORIES, normalizeReferenceCategory } from "@/lib/referenceCategories.mjs";
 import { UNIVERSAL_AVAILABLE, UNIVERSAL_UNAVAILABLE_MESSAGE, isUniversalTraceType } from "@/lib/universalAvailability.mjs";
-import { finalArtworkRaster } from '@/lib/artworkExport.mjs';
+import { artworkCutout, finalArtworkRaster } from '@/lib/artworkExport.mjs';
 
 const EXTRACTION_MODELS = [
   { value: 'nano-banana', name: 'Syncraft Lyra', shortName: 'Lyra', badge: 'Default', detail: '1K / 2K / 4K' },
@@ -118,7 +120,7 @@ const noticeIconStyle = {
 const PropertiesPanel = memo(function PropertiesPanel({
   project,
   separateArtCreditCost,
-  traceState,
+  traceState = "idle",
   isSavingCrop,
   cropSkipped = false,
   userCredits,
@@ -174,9 +176,10 @@ const PropertiesPanel = memo(function PropertiesPanel({
   const isUnauthenticated = userCredits === null;
   const executionCost = extractionCredits(extractionResolution, project?.trace_type);
   const noCredits = !isUnauthenticated && userCredits < executionCost;
-  const isCropped = project?.original_image_url?.includes("crop") || project?.generated_image_url
+  const isCropped = hasPreparedSource(project)
     || (cropSkipped && !!project?.original_image_url && !isUniversalTraceType(project?.trace_type));
-  const isBusy = traceState !== "idle" || isSavingCrop || extendMode || isSavingReferenceCategory || loadingModels;
+  const generating = traceState !== "idle";
+  const isBusy = generating || isSavingCrop || extendMode || isSavingReferenceCategory || loadingModels;
   const isUniversal = project?.trace_type === "universal";
   const universalUnavailable = !UNIVERSAL_AVAILABLE && isUniversalTraceType(project?.trace_type);
   // Availability blocks creation/editing only. Real sharing permissions still
@@ -202,7 +205,8 @@ const PropertiesPanel = memo(function PropertiesPanel({
   };
 
   const cooldown = useRateCooldown('trace');
-  const traceButtonLabel = cooldown ? `Retry in ${cooldown}s` : universalUnavailable
+  const traceButtonLabel = generating ? "Generating"
+    : cooldown ? `Retry in ${cooldown}s` : universalUnavailable
     ? "Temporarily Unavailable"
     : loadingModels
     ? "Loading models..."
@@ -210,8 +214,6 @@ const PropertiesPanel = memo(function PropertiesPanel({
     ? "Models unavailable"
     : isSavingCrop
     ? "Saving Crop..."
-    : traceState !== "idle"
-    ? "Processing..."
     : canRetryVector
     ? "Retry Syncraft Vector"
     : canResumeUpscale
@@ -224,7 +226,7 @@ const PropertiesPanel = memo(function PropertiesPanel({
     ? "Crop Image First"
     : "Generate Now";
 
-  const showResolutionBar = supportsExtractionResolution(project) && !canRetryVector && !canResumeUpscale;
+  const showResolutionBar = !generating && supportsExtractionResolution(project) && !canRetryVector && !canResumeUpscale;
   const generationName = canRetryVector ? 'Syncraft Vector' : canResumeUpscale ? 'Syncraft Upscale'
     : modelError ? 'Models unavailable' : modelChoiceAvailable ? `${selectedModel.shortName} · ${extractionResolution}` : extractionDisplayName(extractionResolution);
   const generationCost = canRetryVector ? null : canResumeUpscale ? 'Free' : executionCost;
@@ -239,9 +241,13 @@ const PropertiesPanel = memo(function PropertiesPanel({
   const svgActive = !readOnly && !!project?.svg_url && !downloading;
   const psdActive = !readOnly && !!project?.svg_url && !downloading && !isBusy;
   const pngActive = !readOnly && !!finalArtworkRaster(project) && !downloading && !isBusy;
+  const canRemoveBg = !editsLocked && pngActive;
+  const cutout = artworkCutout(project);
   const zipActive = !readOnly && (!!finalArtworkRaster(project) || hasSvg) && !downloading && !isBusy;
   const compareActive = !!project?.svg_url;
-  const generationDetails = <>
+  const generationDetails = generating ? (
+    <span className={styles.resolutionValue} role="status">{traceButtonLabel}</span>
+  ) : <>
     <span className={styles.resolutionValue}>{generationName}</span>
     {generationCost !== null && <span className={styles.creditCost} aria-live="polite" aria-atomic="true">{typeof generationCost === 'number' ? <CreditAmount amount={generationCost} /> : generationCost}</span>}
   </>;
@@ -328,14 +334,16 @@ const PropertiesPanel = memo(function PropertiesPanel({
             <WandSparkles size={14} aria-hidden="true" /><span data-sidebar-label>AI Edit</span><span className="workspace-tool-new" style={{ marginLeft: 0 }}>NEW</span><CreditAmount className={styles.actionCost} amount={CREDIT_COST.artworkEdit} unit="" />
           </button>
           <button
-            onClick={editingAction(onOpenRemoveBg)}
-            disabled={editsLocked || isBusy}
-            title="Remove BG"
-            style={secondaryBtnStyle(!editsLocked && !isBusy)}
-            onMouseOver={e => { if (!editsLocked && !isBusy) e.currentTarget.style.borderColor = "#484848"; }}
-            onMouseOut={e => { if (!editsLocked && !isBusy) e.currentTarget.style.borderColor = COLOR.border; }}
+            type="button"
+            onClick={() => { if (canRemoveBg) onOpenRemoveBg?.(); }}
+            disabled={!canRemoveBg}
+            title={cutout ? "View transparent PNG" : finalArtworkRaster(project) ? "Remove the background from the generated artwork" : "Generate artwork first to unlock Remove BG"}
+            style={secondaryBtnStyle(canRemoveBg)}
+            onMouseOver={e => { if (canRemoveBg) e.currentTarget.style.borderColor = "#484848"; }}
+            onMouseOut={e => { if (canRemoveBg) e.currentTarget.style.borderColor = COLOR.border; }}
           >
-            <ImageMinus size={14} aria-hidden="true" /><span data-sidebar-label>Remove BG</span><CreditAmount className={styles.actionCost} amount={CREDIT_COST.removeBg} unit="" />
+            <ImageMinus size={14} aria-hidden="true" /><span data-sidebar-label>Remove BG</span>
+            {cutout ? <span className={styles.actionCost}>View PNG</span> : <CreditAmount className={styles.actionCost} amount={CREDIT_COST.removeBg} unit="" />}
           </button>
           {/* Extend operates on the flat extract rather than the original upload,
               so it only unlocks once Stage 1 has produced one. In extend mode this
@@ -358,11 +366,12 @@ const PropertiesPanel = memo(function PropertiesPanel({
                 className="workspace-tool-primary"
                 onClick={editingAction(onProceedExtend)}
                 disabled={editsLocked || !extendCanProceed || extendProcessing}
-                title={extendProcessing ? "Extending design" : "Generate extended design"}
+                aria-busy={extendProcessing}
+                title={extendProcessing ? "Generating" : "Generate extended design"}
                 style={primaryExtendBtnStyle(!editsLocked && extendCanProceed && !extendProcessing)}
               >
                 {extendProcessing ? (
-                  <><Loader2 size={14} className="animate-spin" aria-hidden="true" /><span data-sidebar-label>Extending…</span></>
+                  <><GenerationLogo size={16} /><span data-sidebar-label>Generating</span></>
                 ) : (
                   <><Expand size={14} aria-hidden="true" /><span data-sidebar-label>Extend Design</span><CreditAmount amount={CREDIT_COST.extend} unit="" /></>
                 )}
@@ -405,9 +414,11 @@ const PropertiesPanel = memo(function PropertiesPanel({
       {/* Run Syncraft and Compare intentionally share one workflow slot. Once
           an SVG exists, Compare replaces Run without becoming an export item. */}
       <div data-sidebar-tools style={{ ...sectionStyle, flexShrink: 0 }}>
-        {!hasSvg ? (
-          <>
-            <div className={styles.generationBar} data-sidebar-generation-bar ref={generationBarRef}>
+        {/* Keep the same fill mounted through the switch to Compare so it can finish. */}
+        <div className={styles.generationBar} data-sidebar-generation-bar data-generation-progress ref={generationBarRef}
+          data-generation-phase={hasSvg ? 'complete' : generating ? traceState : undefined}>
+          {!hasSvg ? (
+            <>
               {showResolutionBar ? <div className={styles.resolutionPicker} data-sidebar-panel-only>
                 {modelChoiceAvailable ? <ExtractionGenerationSettings models={extractionModels} selectedModel={selectedModel} configured={localOpenAiOption.configured}
                   resolution={extractionResolution} anchorRef={generationBarRef} disabled={editsLocked || isBusy}
@@ -422,28 +433,30 @@ const PropertiesPanel = memo(function PropertiesPanel({
                 onClick={runTrace} disabled={cooldown > 0 || editsLocked || isBusy || modelError || (!canRetryVector && !isCropped && !noCredits)}
                 aria-label={traceButtonLabel === 'Generate Now' ? `Generate now with ${generationName} at ${extractionResolution} for ${executionCost} credits` : traceButtonLabel}
                 title={traceButtonLabel === 'Generate Now' ? `${generationName} · ${executionCost} credits` : traceButtonLabel}
-                aria-busy={isBusy}>
-                <span className={styles.generateCircle}>
-                  {isBusy ? <Loader2 size={18} className="animate-spin" aria-hidden="true" /> : <ArrowUp size={20} strokeWidth={1.8} aria-hidden="true" />}
-                </span>
+                aria-busy={generating}>
+                {generating ? <GenerationLogo size={24} /> : (
+                  <span className={styles.generateCircle}>
+                    <ArrowUp size={20} strokeWidth={1.8} aria-hidden="true" />
+                  </span>
+                )}
               </button>
-            </div>
-            {!isBusy && traceButtonLabel !== 'Generate Now' && <p className={styles.generationStatus} data-sidebar-panel-only role="status">{traceButtonLabel}{modelError && <> · <button type="button" className={styles.modelRetry} onClick={retryModels}>Retry models</button></>}</p>}
-          </>
-        ) : (
-          <button
-            type="button"
-            onClick={onOpenCompare}
-            disabled={!compareActive}
-            className={`${styles.generationBar} ${styles.compareBar}`}
-            title="Compare the original image and your result"
-          >
-            <span className={styles.compareLabel}>
-              <Columns2 size={16} strokeWidth={1.7} aria-hidden="true" />
-              <span data-sidebar-label>Compare before &amp; after</span>
-            </span>
-          </button>
-        )}
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={onOpenCompare}
+              disabled={!compareActive}
+              className={styles.compareBar}
+              title="Compare the original image and your result"
+            >
+              <span className={styles.compareLabel}>
+                <Columns2 size={16} strokeWidth={1.7} aria-hidden="true" />
+                <span data-sidebar-label>Compare before &amp; after</span>
+              </span>
+            </button>
+          )}
+        </div>
+        {!hasSvg && !isBusy && traceButtonLabel !== 'Generate Now' && <p className={styles.generationStatus} data-sidebar-panel-only role="status">{traceButtonLabel}{modelError && <> · <button type="button" className={styles.modelRetry} onClick={retryModels}>Retry models</button></>}</p>}
       </div>
 
       {/* ── Exportation ────────────────────────────────────────── */}

@@ -61,6 +61,14 @@
   min-width: 0;
 }
 
+.headerBrand:has(svg) {
+  margin-inline-end: 16px;
+}
+
+.headerBrand:has(svg) img {
+  filter: brightness(0) invert(1);
+}
+
 .headerBrand img {
   display: block;
   width: 100%;

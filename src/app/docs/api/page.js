@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import WorkspaceWordmark from "../../components/WorkspaceWordmark";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -105,7 +106,7 @@ export default function ApiDocsPage() {
       <header className={styles.siteHeader}>
         <div className={styles.headerInner}>
           <Link href="/" className={styles.brand} aria-label="Syncraft home">
-            <img src="/logo.svg" alt="Syncraft" />
+            <WorkspaceWordmark />
           </Link>
           <nav className={styles.headerActions} aria-label="API documentation navigation">
             <Link href="/api-dashboard" className={styles.dashboardLink}><ArrowLeft size={16} aria-hidden="true" /> Dashboard</Link>
@@ -235,7 +236,7 @@ export default function ApiDocsPage() {
           </section>
 
           <footer className={styles.docsFooter}>
-            <div><img src="/logo.svg" alt="" aria-hidden="true" /><p>Production-ready creative automation for your applications.</p></div>
+            <div><WorkspaceWordmark alt="" /><p>Production-ready creative automation for your applications.</p></div>
             <a href="https://syncraftech.com" target="_blank" rel="noreferrer">syncraftech.com <ExternalLink size={14} aria-hidden="true" /></a>
           </footer>
         </main>
